@@ -6,3 +6,4 @@ R60ABD1 毫米波雷達 + DFPlayer Mini + DHT11 感測整合測試：
 - `毫米波+DFplayer+DHT11+LED`：再加上 LED 指示
 
 碩班論文 SleepCare 相關。
+
