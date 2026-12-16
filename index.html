@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SleepCare 感測整合儀表板｜毫米波雷達＋DFPlayer＋DHT11＋LED</title>
+<style>
+  :root{
+    --bg:#0b1220; --card:#131c30; --card2:#182440; --line:#243355;
+    --text:#e8eefc; --muted:#93a4c8; --accent:#4da3ff; --green:#3ddc97;
+    --amber:#ffb454; --red:#ff6b6b; --radius:16px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+  .wrap{max-width:1200px;margin:0 auto;padding:20px 16px 40px}
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:6px}
+  header .logo{width:52px;height:52px;border-radius:14px;background:linear-gradient(135deg,#1d4ed8,#0ea5e9);display:flex;align-items:center;justify-content:center;flex:none}
+  header h1{font-size:clamp(20px,3.4vw,30px);margin:0;line-height:1.25}
+  header p{margin:4px 0 0;color:var(--muted);font-size:14px}
+  .modebar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+  .modebar button{border:1px solid var(--line);background:var(--card);color:var(--text);padding:10px 18px;border-radius:999px;font-size:15px;cursor:pointer}
+  .modebar button.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+  .status{margin-left:auto;color:var(--muted);font-size:14px;display:flex;align-items:center;gap:8px}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--amber);flex:none}
+  .dot.on{background:var(--green)} .dot.off{background:var(--red)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+  .card h2{margin:0 0 10px;font-size:15px;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:8px}
+  .card h2 svg{flex:none}
+  .big{font-size:clamp(30px,5vw,42px);font-weight:800;line-height:1.1}
+  .unit{font-size:16px;color:var(--muted);font-weight:600;margin-left:4px}
+  .sub{color:var(--muted);font-size:14px;margin-top:6px}
+  .badge{display:inline-block;padding:4px 12px;border-radius:999px;font-size:14px;font-weight:700}
+  .badge.active{background:rgba(61,220,151,.16);color:var(--green)}
+  .badge.still{background:rgba(255,180,84,.16);color:var(--amber)}
+  .badge.none{background:rgba(147,164,200,.16);color:var(--muted)}
+  .ledlamp{width:26px;height:26px;border-radius:50%;background:#2a3857;border:2px solid var(--line);display:inline-block;vertical-align:middle;margin-right:10px;transition:all .3s}
+  .ledlamp.on{background:#ffe066;border-color:#ffe066;box-shadow:0 0 22px 6px rgba(255,224,102,.55)}
+  .volbar{height:12px;background:#0e1730;border-radius:999px;overflow:hidden;margin-top:10px;border:1px solid var(--line)}
+  .volbar i{display:block;height:100%;background:linear-gradient(90deg,#0ea5e9,#3ddc97);width:0;transition:width .4s}
+  .wide{grid-column:1/-1}
+  canvas{width:100%;height:220px;display:block}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:8px}
+  .legend i{display:inline-block;width:22px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+  .sim{display:none}
+  .sim.show{display:block}
+  .sim .row{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+  .sim button{border:1px solid var(--line);background:var(--card2);color:var(--text);padding:10px 20px;border-radius:12px;font-size:15px;cursor:pointer}
+  .sim button.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+  .slider{display:grid;grid-template-columns:130px 1fr 90px;align-items:center;gap:12px;margin:10px 0;font-size:15px}
+  .slider output{text-align:right;color:var(--accent);font-weight:700}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600}
+  .tablewrap{overflow-x:auto}
+  footer{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.7}
+  code{background:#0e1730;padding:1px 6px;border-radius:6px}
+  @media (max-width:560px){
+    .wrap{padding:14px 10px 32px}
+    .slider{grid-template-columns:96px 1fr 76px}
+    .status{margin-left:0}
+    canvas{height:170px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo" aria-hidden="true">
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 20a8 8 0 1 1 8-8"/><path d="M12 16a4 4 0 1 1 4-4"/><circle cx="12" cy="12" r="1" fill="#fff"/></svg>
+    </div>
+    <div>
+      <h1>SleepCare 感測整合儀表板</h1>
+      <p>R60ABD1 毫米波雷達 ＋ DFPlayer Mini ＋ DHT11 溫濕度 ＋ LED 連動</p>
+    </div>
+  </header>
+
+  <div class="modebar">
+    <button id="btnSim" class="active" type="button">模擬模式</button>
+    <button id="btnLive" type="button">即時模式（MQTT）</button>
+    <div class="status"><span class="dot" id="connDot"></span><span id="connText">模擬數據</span></div>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M13 4a1.5 1.5 0 1 0 0-.01"/><path d="M10 20l2-5-2-2 1-4 3 2 3 1"/><path d="M12 13l-3 2-2 4"/></svg>動作狀態</h2>
+      <div class="big" id="motionText">--</div>
+      <div class="sub"><span class="badge none" id="motionBadge">等待數據</span></div>
+      <div class="sub">活動 → 播放＋開燈；靜止／無人 → 暫停＋關燈（2 秒防抖）</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>呼吸率</h2>
+      <div class="big"><span id="breathText">--</span><span class="unit">次/分</span></div>
+      <div class="sub">平滑值（EMA）：<span id="breathEmaText">--</span> 次/分</div>
+      <div class="sub">呼吸率 10～25 對應音量 5～25</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffb454" stroke-width="2" stroke-linecap="round"><path d="M14 4a2 2 0 1 0-4 0v9.3a4.5 4.5 0 1 0 4 0z"/><circle cx="12" cy="18" r="1.6" fill="#ffb454"/></svg>溫濕度（DHT11）</h2>
+      <div class="big"><span id="tempText">--</span><span class="unit">°C</span></div>
+      <div class="sub">相對濕度：<span id="humText">--</span> %</div>
+      <div class="sub">每 2 秒讀取一次</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c792ea" stroke-width="2" stroke-linecap="round"><path d="M9 18V6l10-2v11"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="15" r="3"/></svg>DFPlayer 播放</h2>
+      <div class="big" id="playText">--</div>
+      <div class="sub">音量 <span id="volText">--</span> → 目標 <span id="volTargetText">--</span>（上限 25）</div>
+      <div class="volbar"><i id="volFill"></i></div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="2" stroke-linecap="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10c.7.6 1 1.3 1 2h6c0-.7.3-1.4 1-2a6 6 0 0 0-4-10z"/></svg>LED 指示</h2>
+      <div class="big"><span class="ledlamp" id="ledLamp"></span><span id="ledText">--</span></div>
+      <div class="sub">GPIO5，與播放狀態同步</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93a4c8" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>最後更新</h2>
+      <div class="big" id="updatedText" style="font-size:clamp(22px,4vw,30px)">--</div>
+      <div class="sub">模式：<span id="autoText">--</span></div>
+      <div class="sub">MQTT topic：<code>stage2/sleepcare/room01</code></div>
+    </section>
+
+    <section class="card wide">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/></svg>趨勢（最近 60 筆）</h2>
+      <canvas id="chart" width="1000" height="220"></canvas>
+      <div class="legend">
+        <span><i style="background:#3ddc97"></i>呼吸率平滑值（次/分）</span>
+        <span><i style="background:#ffb454"></i>溫度（°C）</span>
+      </div>
+    </section>
+
+    <section class="card wide sim show" id="simPanel">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M5 8h9M18 8h1M5 16h3M12 16h7"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>模擬控制（連動邏輯與韌體相同）</h2>
+      <div class="row">
+        <button type="button" data-motion="2">模擬活動</button>
+        <button type="button" data-motion="1">模擬靜止</button>
+        <button type="button" data-motion="0">模擬無人</button>
+      </div>
+      <div class="slider"><label for="simBreath">呼吸率</label><input id="simBreath" type="range" min="5" max="35" step="1" value="16"><output id="simBreathOut">16 次/分</output></div>
+      <div class="slider"><label for="simTemp">溫度</label><input id="simTemp" type="range" min="10" max="40" step="0.5" value="26"><output id="simTempOut">26.0 °C</output></div>
+      <div class="slider"><label for="simHum">濕度</label><input id="simHum" type="range" min="20" max="95" step="1" value="60"><output id="simHumOut">60 %</output></div>
+    </section>
+
+    <section class="card wide">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93a4c8" stroke-width="2" stroke-linecap="round"><path d="M8 3v4M16 3v4M8 17v4M16 17v4M5 7h14v10H5z"/></svg>硬體接線</h2>
+      <div class="tablewrap">
+      <table>
+        <tr><th>裝置</th><th>接腳</th><th>說明</th></tr>
+        <tr><td>R60ABD1 毫米波雷達</td><td>RX GPIO25／TX GPIO26</td><td>115200，人體存在＋呼吸率</td></tr>
+        <tr><td>DFPlayer Mini</td><td>RX GPIO16／TX GPIO17</td><td>9600，SD 卡 0001.mp3 循環</td></tr>
+        <tr><td>DHT11</td><td>DATA GPIO4</td><td>溫濕度，每 2 秒讀取</td></tr>
+        <tr><td>LED</td><td>GPIO5</td><td>活動點亮、靜止／無人熄滅</td></tr>
+      </table>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    模擬模式離線可用。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（填入自己的 Wi-Fi 後重燒），裝置每 2 秒把 JSON 發布到 <code>stage2/sleepcare/room01</code>，本頁透過 <code>wss://broker.emqx.io:8084/mqtt</code> 訂閱顯示。
+  </footer>
+</div>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  var TOPIC = "stage2/sleepcare/room01";
+  var BREATH_MIN = 10, BREATH_MAX = 25, VOL_MIN = 5, VOL_MAX = 25, EMA_ALPHA = 0.3;
+
+  // --- 純邏輯（鏡像韌體） ---
+  function volumeForBreath(ema){
+    var t = (ema - BREATH_MIN) / (BREATH_MAX - BREATH_MIN);
+    if (t < 0) t = 0; if (t > 1) t = 1;
+    var v = VOL_MIN + Math.round(t * (VOL_MAX - VOL_MIN));
+    return Math.max(0, Math.min(VOL_MAX, v));
+  }
+  function linkageForMotion(motion){ // 2=活動 1=靜止 0=無人
+    var play = (motion === 2);
+    return { playing: play, led: play };
+  }
+  function motionLabel(m){
+    return m === 2 ? "活動" : m === 1 ? "靜止" : m === 0 ? "無人" : "--";
+  }
+
+  var $ = function(id){ return document.getElementById(id); };
+  var history = []; // {breathEma, temp}
+  var mode = "sim";
+  var client = null;
+
+  // 模擬狀態
+  var sim = { motion: 2, breath: 16, breathEma: 16, temp: 26, humidity: 60, volume: VOL_MIN };
+
+  function render(d){
+    var link = linkageForMotion(d.motion);
+    var playing = (typeof d.playing === "boolean") ? d.playing : link.playing;
+    var led = (typeof d.led === "boolean") ? d.led : link.led;
+    $("motionText").textContent = motionLabel(d.motion);
+    var badge = $("motionBadge");
+    badge.textContent = d.motion === 2 ? "有人活動中" : d.motion === 1 ? "有人靜止" : d.motion === 0 ? "無人" : "等待數據";
+    badge.className = "badge " + (d.motion === 2 ? "active" : d.motion === 1 ? "still" : "none");
+    $("breathText").textContent = (d.breath == null || d.breath < 0) ? "--" : d.breath;
+    $("breathEmaText").textContent = (d.breathEma == null) ? "--" : Number(d.breathEma).toFixed(1);
+    $("tempText").textContent = (d.temp == null) ? "--" : Number(d.temp).toFixed(1);
+    $("humText").textContent = (d.humidity == null) ? "--" : Number(d.humidity).toFixed(0);
+    $("playText").textContent = playing ? "播放中" : "暫停";
+    $("volText").textContent = (d.volume == null) ? "--" : d.volume;
+    $("volTargetText").textContent = (d.volTarget == null) ? "--" : d.volTarget;
+    $("volFill").style.width = ((d.volume || 0) / VOL_MAX * 100) + "%";
+    $("ledLamp").className = "ledlamp" + (led ? " on" : "");
+    $("ledText").textContent = led ? "亮" : "滅";
+    $("autoText").textContent = (d.auto === false) ? "手動" : "自動（雷達連動）";
+    $("updatedText").textContent = new Date().toLocaleTimeString("zh-TW", {hour12:false});
+    if (d.breathEma != null && d.temp != null){
+      history.push({ breathEma: Number(d.breathEma), temp: Number(d.temp) });
+      if (history.length > 60) history.shift();
+      drawChart();
+    }
+  }
+
+  function drawChart(){
+    var cv = $("chart"); if (!cv || !cv.getContext) return;
+    var ctx = cv.getContext("2d");
+    var W = cv.width, H = cv.height, pad = 34;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = "#243355"; ctx.lineWidth = 1;
+    for (var i = 0; i <= 4; i++){
+      var y = pad + (H - pad * 2) * i / 4;
+      ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - 10, y); ctx.stroke();
+    }
+    if (history.length < 2) return;
+    function series(key, min, max, color){
+      ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath();
+      history.forEach(function(p, idx){
+        var x = pad + (W - pad - 14) * idx / 59;
+        var v = Math.max(min, Math.min(max, p[key]));
+        var y = H - pad - (H - pad * 2) * (v - min) / (max - min);
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    series("breathEma", 0, 35, "#3ddc97");
+    series("temp", 0, 45, "#ffb454");
+    ctx.fillStyle = "#93a4c8"; ctx.font = "13px sans-serif";
+    ctx.fillText("呼吸 0–35", pad, 18);
+    ctx.fillText("溫度 0–45°C", pad + 110, 18);
+  }
+
+  // --- 模擬 ---
+  function simTick(){
+    if (mode !== "sim") return;
+    // 呼吸率小幅漂移，讓趨勢圖有變化
+    var jitter = Math.round((Math.random() - 0.5) * 2);
+    var raw = Math.max(5, Math.min(35, sim.breath + jitter));
+    sim.breathEma = EMA_ALPHA * raw + (1 - EMA_ALPHA) * sim.breathEma;
+    var target = volumeForBreath(sim.breathEma);
+    if (sim.volume < target) sim.volume++;
+    else if (sim.volume > target) sim.volume--;
+    var link = linkageForMotion(sim.motion);
+    render({
+      temp: sim.temp, humidity: sim.humidity, breath: raw,
+      breathEma: sim.breathEma, motion: sim.motion,
+      playing: link.playing, led: link.led,
+      volume: sim.volume, volTarget: target, auto: true
+    });
+  }
+  var simTimer = setInterval(simTick, 2000);
+
+  function setMode(next){
+    mode = next;
+    $("btnSim").className = next === "sim" ? "active" : "";
+    $("btnLive").className = next === "live" ? "active" : "";
+    $("simPanel").className = "card wide sim" + (next === "sim" ? " show" : "");
+    if (next === "sim"){
+      if (client){ try { client.end(true); } catch(e){} client = null; }
+      setConn("", "模擬數據");
+      simTick();
+    } else {
+      startLive();
+    }
+  }
+  function setConn(cls, text){
+    $("connDot").className = "dot" + (cls ? " " + cls : "");
+    $("connText").textContent = text;
+  }
+
+  function startLive(){
+    if (typeof mqtt === "undefined"){
+      setConn("off", "MQTT 函式庫載入失敗（離線？）模擬模式仍可用");
+      return;
+    }
+    setConn("", "連線 broker.emqx.io 中…");
+    client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+      clientId: "stage2-dashboard-" + Math.random().toString(16).slice(2, 10),
+      connectTimeout: 8000, reconnectPeriod: 5000
+    });
+    client.on("connect", function(){
+      setConn("on", "已連線，等待裝置數據…");
+      client.subscribe(TOPIC);
+    });
+    client.on("message", function(topic, payload){
+      if (mode !== "live") return;
+      try {
+        var d = JSON.parse(payload.toString());
+        setConn("on", "即時數據接收中");
+        render(d);
+      } catch(e){ /* 忽略非 JSON 訊息 */ }
+    });
+    client.on("error", function(){ setConn("off", "MQTT 連線錯誤，自動重連中…"); });
+    client.on("offline", function(){ setConn("off", "MQTT 離線，自動重連中…"); });
+  }
+
+  $("btnSim").addEventListener("click", function(){ setMode("sim"); });
+  $("btnLive").addEventListener("click", function(){ setMode("live"); });
+
+  var motionBtns = document.querySelectorAll("[data-motion]");
+  motionBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      sim.motion = Number(btn.getAttribute("data-motion"));
+      motionBtns.forEach(function(b){ b.className = b === btn ? "active" : ""; });
+      simTick();
+    });
+  });
+  if (motionBtns[0]) motionBtns[0].className = "active";
+
+  function bindSlider(id, outId, fmt, apply){
+    var el = $(id);
+    el.addEventListener("input", function(){
+      var v = Number(el.value);
+      $(outId).textContent = fmt(v);
+      apply(v);
+      simTick();
+    });
+  }
+  bindSlider("simBreath", "simBreathOut", function(v){ return v + " 次/分"; }, function(v){ sim.breath = v; });
+  bindSlider("simTemp", "simTempOut", function(v){ return v.toFixed(1) + " °C"; }, function(v){ sim.temp = v; });
+  bindSlider("simHum", "simHumOut", function(v){ return v + " %"; }, function(v){ sim.humidity = v; });
+
+  simTick();
+
+  // 供測試抽取純邏輯
+  if (typeof window !== "undefined"){
+    window.__stage2 = { volumeForBreath: volumeForBreath, linkageForMotion: linkageForMotion, motionLabel: motionLabel };
+  }
+})();
+</script>
+</body>
+</html>
