@@ -42,4 +42,4 @@ APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式�
 
 ![SleepCare AIoT 目標理想圖](assets/SleepCare-AIoT-vision.jpg)
 
-註：repo 原名 stage2-sensor-integration（手搓第二階段），2026-12-16 更名為 SleepCare AIoT（sleepcare-aiot）。MQTT topic 維持 `stage2/sleepcare/room01` 不變，裝置端相容。
+註：repo 原名 stage2-sensor-integration，2026-12-16 更名為 SleepCare AIoT（sleepcare-aiot）。MQTT topic 維持 `stage2/sleepcare/room01` 不變，裝置端相容。
