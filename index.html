@@ -306,7 +306,9 @@
     $("ledLamp").style.opacity = brightness > 0 ? (0.35 + 0.65 * brightness / 255) : 1;
     $("ledText").textContent = brightness > 0 ? "亮" : "滅";
     $("ledBrightText").textContent = brightness;
-    $("autoText").textContent = (d.auto === false) ? "手動" : "自動（雷達連動）";
+    $("autoText").textContent = (d.mode && d.mode !== "auto" && SCENES[d.mode])
+      ? SCENES[d.mode].label
+      : ((d.auto === false) ? "手動" : "自動（雷達連動）");
     $("updatedText").textContent = new Date().toLocaleTimeString("zh-TW", {hour12:false});
     accumulate(d);
     if (d.breathEma != null && d.temp != null){
