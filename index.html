@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SleepCare 感測整合儀表板｜毫米波雷達＋DFPlayer＋DHT11＋LED</title>
+<title>SleepCare AIoT 智慧睡眠監控與環境助眠系統</title>
 <style>
   :root{
     --bg:#0b1220; --card:#131c30; --card2:#182440; --line:#243355;
@@ -54,6 +54,15 @@
   th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
   th{color:var(--muted);font-weight:600}
   .tablewrap{overflow-x:auto}
+  .banner{display:none;background:rgba(255,107,107,.14);border:1px solid var(--red);color:#ffd7d7;border-radius:var(--radius);padding:14px 18px;margin:0 0 14px;font-size:16px;font-weight:700}
+  .banner.show{display:block}
+  .scene .row{display:flex;flex-wrap:wrap;gap:10px}
+  .scene button{border:1px solid var(--line);background:var(--card2);color:var(--text);padding:10px 18px;border-radius:12px;font-size:15px;cursor:pointer}
+  .scene button.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+  .reportgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .reportgrid .num{font-size:26px;font-weight:800}
+  .reportgrid .lab{color:var(--muted);font-size:13px}
+  .clearbtn{margin-top:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:8px 16px;border-radius:10px;cursor:pointer;font-size:14px}
   footer{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.7}
   code{background:#0e1730;padding:1px 6px;border-radius:6px}
   @media (max-width:560px){
@@ -71,7 +80,7 @@
       <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 20a8 8 0 1 1 8-8"/><path d="M12 16a4 4 0 1 1 4-4"/><circle cx="12" cy="12" r="1" fill="#fff"/></svg>
     </div>
     <div>
-      <h1>SleepCare 感測整合儀表板</h1>
+      <h1>SleepCare AIoT 智慧睡眠監控與環境助眠系統</h1>
       <p>R60ABD1 毫米波雷達 ＋ DFPlayer Mini ＋ DHT11 溫濕度 ＋ LED 連動</p>
     </div>
   </header>
@@ -81,6 +90,8 @@
     <button id="btnLive" type="button">即時模式（MQTT）</button>
     <div class="status"><span class="dot" id="connDot"></span><span id="connText">模擬數據</span></div>
   </div>
+
+  <div class="banner" id="leaveBanner">⚠ 夜間離床提醒：偵測到由靜止轉為無人並持續，請確認使用者安全。</div>
 
   <div class="grid">
     <section class="card">
@@ -95,6 +106,20 @@
       <div class="big"><span id="breathText">--</span><span class="unit">次/分</span></div>
       <div class="sub">平滑值（EMA）：<span id="breathEmaText">--</span> 次/分</div>
       <div class="sub">呼吸率 10～25 對應音量 5～25</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round"><path d="M12 20s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"/></svg>心率</h2>
+      <div class="big"><span id="heartText">--</span><span class="unit">bpm</span></div>
+      <div class="sub">R60ABD1 非接觸量測（40～180 BPM）</div>
+      <div class="sub">無數據／過期顯示 --</div>
+    </section>
+
+    <section class="card">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#c792ea" stroke-width="2" stroke-linecap="round"><path d="M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z"/></svg>睡眠階段（推估）</h2>
+      <div class="big" id="stageText">--</div>
+      <div class="sub">依動作＋呼吸率＋心率啟發式推估</div>
+      <div class="sub">推估，非醫療診斷</div>
     </section>
 
     <section class="card">
@@ -114,7 +139,7 @@
     <section class="card">
       <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="2" stroke-linecap="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10c.7.6 1 1.3 1 2h6c0-.7.3-1.4 1-2a6 6 0 0 0-4-10z"/></svg>LED 指示</h2>
       <div class="big"><span class="ledlamp" id="ledLamp"></span><span id="ledText">--</span></div>
-      <div class="sub">GPIO5，與播放狀態同步</div>
+      <div class="sub">GPIO5 PWM 亮度：<span id="ledBrightText">--</span> / 255（情境模式分級）</div>
     </section>
 
     <section class="card">
@@ -124,12 +149,39 @@
       <div class="sub">MQTT topic：<code>stage2/sleepcare/room01</code></div>
     </section>
 
+    <section class="card wide scene">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>智慧情境模式</h2>
+      <div class="row">
+        <button type="button" data-scene="bedtime">睡前模式（柔和暖光）</button>
+        <button type="button" data-scene="falling">入睡模式（逐漸變暗）</button>
+        <button type="button" data-scene="night">夜間模式（低亮度）</button>
+        <button type="button" data-scene="wake">起床模式（緩升亮度）</button>
+        <button type="button" data-scene="auto" class="active">自動連動</button>
+      </div>
+      <div class="sub" id="sceneText">目前：自動連動（活動播放＋開燈、呼吸率控制音量）</div>
+    </section>
+
+    <section class="card wide">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="2" stroke-linecap="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/></svg>今日睡眠報告（本機紀錄）</h2>
+      <div class="reportgrid">
+        <div><div class="num" id="repDuration">--</div><div class="lab">睡眠時長（靜止累積）</div></div>
+        <div><div class="num" id="repBreath">--</div><div class="lab">平均呼吸率（次/分）</div></div>
+        <div><div class="num" id="repHeart">--</div><div class="lab">平均心率（bpm）</div></div>
+        <div><div class="num" id="repLeave">--</div><div class="lab">離床次數</div></div>
+        <div><div class="num" id="repTemp">--</div><div class="lab">平均溫度（°C）</div></div>
+        <div><div class="num" id="repHum">--</div><div class="lab">平均濕度（%）</div></div>
+      </div>
+      <div class="sub">每分鐘一筆摘要存於此裝置 localStorage（模擬／即時皆累積），共 <span id="repCount">0</span> 筆。</div>
+      <button class="clearbtn" id="clearRecords" type="button">清除睡眠紀錄</button>
+    </section>
+
     <section class="card wide">
       <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/></svg>趨勢（最近 60 筆）</h2>
       <canvas id="chart" width="1000" height="220"></canvas>
       <div class="legend">
         <span><i style="background:#3ddc97"></i>呼吸率平滑值（次/分）</span>
         <span><i style="background:#ffb454"></i>溫度（°C）</span>
+        <span><i style="background:#ff6b6b"></i>心率（bpm，0–120）</span>
       </div>
     </section>
 
@@ -141,6 +193,7 @@
         <button type="button" data-motion="0">模擬無人</button>
       </div>
       <div class="slider"><label for="simBreath">呼吸率</label><input id="simBreath" type="range" min="5" max="35" step="1" value="16"><output id="simBreathOut">16 次/分</output></div>
+      <div class="slider"><label for="simHeart">心率</label><input id="simHeart" type="range" min="40" max="120" step="1" value="62"><output id="simHeartOut">62 bpm</output></div>
       <div class="slider"><label for="simTemp">溫度</label><input id="simTemp" type="range" min="10" max="40" step="0.5" value="26"><output id="simTempOut">26.0 °C</output></div>
       <div class="slider"><label for="simHum">濕度</label><input id="simHum" type="range" min="20" max="95" step="1" value="60"><output id="simHumOut">60 %</output></div>
     </section>
@@ -160,7 +213,7 @@
   </div>
 
   <footer>
-    模擬模式離線可用。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（填入自己的 Wi-Fi 後重燒），裝置每 2 秒把 JSON 發布到 <code>stage2/sleepcare/room01</code>，本頁透過 <code>wss://broker.emqx.io:8084/mqtt</code> 訂閱顯示。
+    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（填入自己的 Wi-Fi 後重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>stage2/sleepcare/room01</code>；情境模式按鈕經 <code>stage2/sleepcare/room01/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
   </footer>
 </div>
 
@@ -169,6 +222,37 @@
 (function(){
   "use strict";
   var TOPIC = "stage2/sleepcare/room01";
+  var CMD_TOPIC = "stage2/sleepcare/room01/cmd";
+  var SCENES = {
+    auto:    { label: "自動連動", desc: "自動連動（活動播放＋開燈、呼吸率控制音量）" },
+    bedtime: { label: "睡前模式", desc: "睡前模式：柔和暖光（亮度 180）＋助眠音樂" },
+    falling: { label: "入睡模式", desc: "入睡模式：燈光逐漸變暗（180→10）＋助眠音樂" },
+    night:   { label: "夜間模式", desc: "夜間模式：低亮度夜燈（亮度 20，離床調亮 90），音樂暫停" },
+    wake:    { label: "起床模式", desc: "起床模式：燈光緩升亮度（10→255）＋音樂" }
+  };
+  // 睡眠階段啟發式推估（非醫療診斷）
+  function estimateStage(d){
+    if (d.motion === 0) return "離床";
+    if (d.motion === 2) return "清醒";
+    if (d.motion === 1){
+      var breath = (d.breathEma != null) ? d.breathEma : d.breath;
+      var heart = d.heartRate;
+      if (breath != null && breath <= 14 && (heart == null || heart < 40 || (heart >= 45 && heart <= 65))) return "深睡";
+      return "淺睡";
+    }
+    return "--";
+  }
+  // 情境模式在模擬時的 LED 亮度/播放（elapsedMs 為進入模式後毫秒，鏡像韌體 60 秒漸變）
+  function sceneOutput(scene, elapsedMs, leaveBed){
+    var t = Math.min(1, Math.max(0, elapsedMs / 60000));
+    switch(scene){
+      case "bedtime": return { brightness: 180, playing: true };
+      case "falling": return { brightness: Math.round(180 - 170 * t), playing: true };
+      case "night":   return { brightness: leaveBed ? 90 : 20, playing: false };
+      case "wake":    return { brightness: Math.round(10 + 245 * t), playing: true };
+      default: return null; // auto 走原連動
+    }
+  }
   var BREATH_MIN = 10, BREATH_MAX = 25, VOL_MIN = 5, VOL_MAX = 25, EMA_ALPHA = 0.3;
 
   // --- 純邏輯（鏡像韌體） ---
@@ -192,7 +276,10 @@
   var client = null;
 
   // 模擬狀態
-  var sim = { motion: 2, breath: 16, breathEma: 16, temp: 26, humidity: 60, volume: VOL_MIN };
+  var sim = { motion: 2, breath: 16, breathEma: 16, heartRate: 62, temp: 26, humidity: 60, volume: VOL_MIN };
+  var scene = "auto", sceneStart = Date.now();
+  var prevMotion = null, noneSince = 0, simLeaveBed = false;
+  var lastLeaveBed = false;
 
   function render(d){
     var link = linkageForMotion(d.motion);
@@ -202,6 +289,10 @@
     var badge = $("motionBadge");
     badge.textContent = d.motion === 2 ? "有人活動中" : d.motion === 1 ? "有人靜止" : d.motion === 0 ? "無人" : "等待數據";
     badge.className = "badge " + (d.motion === 2 ? "active" : d.motion === 1 ? "still" : "none");
+    $("heartText").textContent = (d.heartRate == null || d.heartRate < 40) ? "--" : d.heartRate;
+    $("stageText").textContent = estimateStage(d);
+    $("leaveBanner").className = "banner" + (d.leaveBed ? " show" : "");
+    if (d.mode && SCENES[d.mode] && mode === "live") setSceneUI(d.mode);
     $("breathText").textContent = (d.breath == null || d.breath < 0) ? "--" : d.breath;
     $("breathEmaText").textContent = (d.breathEma == null) ? "--" : Number(d.breathEma).toFixed(1);
     $("tempText").textContent = (d.temp == null) ? "--" : Number(d.temp).toFixed(1);
@@ -210,12 +301,16 @@
     $("volText").textContent = (d.volume == null) ? "--" : d.volume;
     $("volTargetText").textContent = (d.volTarget == null) ? "--" : d.volTarget;
     $("volFill").style.width = ((d.volume || 0) / VOL_MAX * 100) + "%";
-    $("ledLamp").className = "ledlamp" + (led ? " on" : "");
-    $("ledText").textContent = led ? "亮" : "滅";
+    var brightness = (d.ledBrightness != null) ? d.ledBrightness : (led ? 255 : 0);
+    $("ledLamp").className = "ledlamp" + (brightness > 0 ? " on" : "");
+    $("ledLamp").style.opacity = brightness > 0 ? (0.35 + 0.65 * brightness / 255) : 1;
+    $("ledText").textContent = brightness > 0 ? "亮" : "滅";
+    $("ledBrightText").textContent = brightness;
     $("autoText").textContent = (d.auto === false) ? "手動" : "自動（雷達連動）";
     $("updatedText").textContent = new Date().toLocaleTimeString("zh-TW", {hour12:false});
+    accumulate(d);
     if (d.breathEma != null && d.temp != null){
-      history.push({ breathEma: Number(d.breathEma), temp: Number(d.temp) });
+      history.push({ breathEma: Number(d.breathEma), temp: Number(d.temp), heartRate: (d.heartRate >= 40 ? Number(d.heartRate) : null) });
       if (history.length > 60) history.shift();
       drawChart();
     }
@@ -244,9 +339,82 @@
     }
     series("breathEma", 0, 35, "#3ddc97");
     series("temp", 0, 45, "#ffb454");
+    // 心率（跳過無數據點）
+    ctx.strokeStyle = "#ff6b6b"; ctx.lineWidth = 2.5; ctx.beginPath();
+    var started = false;
+    history.forEach(function(p2, idx){
+      if (p2.heartRate == null) return;
+      var x = pad + (W - pad - 14) * idx / 59;
+      var v = Math.max(0, Math.min(120, p2.heartRate));
+      var y = H - pad - (H - pad * 2) * v / 120;
+      if (!started){ ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
     ctx.fillStyle = "#93a4c8"; ctx.font = "13px sans-serif";
     ctx.fillText("呼吸 0–35", pad, 18);
     ctx.fillText("溫度 0–45°C", pad + 110, 18);
+  }
+
+  // --- 睡眠紀錄（localStorage，每分鐘一筆摘要） ---
+  var REC_KEY = "sleepcare_records_v1";
+  function loadRecords(){
+    try { return JSON.parse(localStorage.getItem(REC_KEY) || "[]"); } catch(e){ return []; }
+  }
+  function saveRecords(r){
+    try { localStorage.setItem(REC_KEY, JSON.stringify(r.slice(-1440))); } catch(e){}
+  }
+  var minuteBuf = [];
+  function accumulate(d){
+    minuteBuf.push(d);
+    if (d.leaveBed && !lastLeaveBed) minuteBuf.leaveEvents = (minuteBuf.leaveEvents || 0) + 1;
+    lastLeaveBed = !!d.leaveBed;
+  }
+  function flushMinute(){
+    if (!minuteBuf.length) return;
+    function avg(key, valid){
+      var vals = minuteBuf.map(function(x){ return x[key]; }).filter(valid);
+      return vals.length ? vals.reduce(function(a,b){ return a+b; },0) / vals.length : null;
+    }
+    var still = minuteBuf.filter(function(x){ return x.motion === 1; }).length;
+    var rec = {
+      ts: Date.now(),
+      breath: avg("breathEma", function(v){ return v != null; }),
+      heartRate: avg("heartRate", function(v){ return v != null && v >= 40; }),
+      temp: avg("temp", function(v){ return v != null; }),
+      humidity: avg("humidity", function(v){ return v != null; }),
+      stillRatio: still / minuteBuf.length,
+      leaveEvents: minuteBuf.leaveEvents || 0
+    };
+    var records = loadRecords(); records.push(rec); saveRecords(records);
+    minuteBuf = []; minuteBuf.leaveEvents = 0;
+    renderReport();
+  }
+  setInterval(flushMinute, 60000);
+  function todayReport(records){
+    var start = new Date(); start.setHours(0,0,0,0);
+    var today = records.filter(function(r){ return r.ts >= start.getTime(); });
+    function avg(key){
+      var vals = today.map(function(r){ return r[key]; }).filter(function(v){ return v != null; });
+      return vals.length ? vals.reduce(function(a,b){ return a+b; },0) / vals.length : null;
+    }
+    return {
+      count: today.length,
+      sleepMinutes: today.reduce(function(a,r){ return a + (r.stillRatio || 0); }, 0),
+      breath: avg("breath"), heartRate: avg("heartRate"),
+      temp: avg("temp"), humidity: avg("humidity"),
+      leaveEvents: today.reduce(function(a,r){ return a + (r.leaveEvents || 0); }, 0)
+    };
+  }
+  function renderReport(){
+    var rep = todayReport(loadRecords());
+    var h = Math.floor(rep.sleepMinutes / 60), m = Math.round(rep.sleepMinutes % 60);
+    $("repDuration").textContent = rep.count ? (h + "h " + m + "m") : "--";
+    $("repBreath").textContent = rep.breath == null ? "--" : rep.breath.toFixed(1);
+    $("repHeart").textContent = rep.heartRate == null ? "--" : Math.round(rep.heartRate);
+    $("repLeave").textContent = rep.count ? rep.leaveEvents : "--";
+    $("repTemp").textContent = rep.temp == null ? "--" : rep.temp.toFixed(1);
+    $("repHum").textContent = rep.humidity == null ? "--" : Math.round(rep.humidity);
+    $("repCount").textContent = rep.count;
   }
 
   // --- 模擬 ---
@@ -259,12 +427,24 @@
     var target = volumeForBreath(sim.breathEma);
     if (sim.volume < target) sim.volume++;
     else if (sim.volume > target) sim.volume--;
+    // 模擬離床：靜止→無人持續 4 秒（2 個 tick）觸發
+    if (sim.motion !== prevMotion){
+      if (prevMotion === 1 && sim.motion === 0) noneSince = Date.now();
+      if (sim.motion !== 0){ noneSince = 0; simLeaveBed = false; }
+      prevMotion = sim.motion;
+    }
+    if (noneSince && sim.motion === 0 && Date.now() - noneSince >= 4000) simLeaveBed = true;
     var link = linkageForMotion(sim.motion);
+    var out = sceneOutput(scene, Date.now() - sceneStart, simLeaveBed);
+    var heart = Math.max(40, Math.min(120, sim.heartRate + Math.round((Math.random() - 0.5) * 4)));
     render({
       temp: sim.temp, humidity: sim.humidity, breath: raw,
-      breathEma: sim.breathEma, motion: sim.motion,
-      playing: link.playing, led: link.led,
-      volume: sim.volume, volTarget: target, auto: true
+      breathEma: sim.breathEma, heartRate: heart, motion: sim.motion,
+      playing: out ? out.playing : link.playing,
+      led: out ? out.brightness > 0 : link.led,
+      ledBrightness: out ? out.brightness : (link.led ? 255 : 0),
+      volume: sim.volume, volTarget: target, auto: true,
+      mode: scene, leaveBed: simLeaveBed
     });
   }
   var simTimer = setInterval(simTick, 2000);
@@ -335,15 +515,42 @@
       simTick();
     });
   }
+  bindSlider("simHeart", "simHeartOut", function(v){ return v + " bpm"; }, function(v){ sim.heartRate = v; });
   bindSlider("simBreath", "simBreathOut", function(v){ return v + " 次/分"; }, function(v){ sim.breath = v; });
   bindSlider("simTemp", "simTempOut", function(v){ return v.toFixed(1) + " °C"; }, function(v){ sim.temp = v; });
   bindSlider("simHum", "simHumOut", function(v){ return v + " %"; }, function(v){ sim.humidity = v; });
+
+  function setSceneUI(next){
+    scene = next;
+    document.querySelectorAll("[data-scene]").forEach(function(b){
+      b.className = b.getAttribute("data-scene") === next ? "active" : "";
+    });
+    $("sceneText").textContent = "目前：" + SCENES[next].desc;
+  }
+  document.querySelectorAll("[data-scene]").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var next = btn.getAttribute("data-scene");
+      sceneStart = Date.now();
+      setSceneUI(next);
+      if (mode === "live" && client && client.connected){
+        client.publish(CMD_TOPIC, JSON.stringify({ mode: next }));
+      } else if (mode === "sim"){
+        simTick();
+      }
+    });
+  });
+  $("clearRecords").addEventListener("click", function(){
+    try { localStorage.removeItem(REC_KEY); } catch(e){}
+    minuteBuf = []; renderReport();
+  });
+  renderReport();
 
   simTick();
 
   // 供測試抽取純邏輯
   if (typeof window !== "undefined"){
-    window.__stage2 = { volumeForBreath: volumeForBreath, linkageForMotion: linkageForMotion, motionLabel: motionLabel };
+    window.__stage2 = { volumeForBreath: volumeForBreath, linkageForMotion: linkageForMotion, motionLabel: motionLabel,
+      estimateStage: estimateStage, sceneOutput: sceneOutput, todayReport: todayReport, SCENES: SCENES };
   }
 })();
 </script>

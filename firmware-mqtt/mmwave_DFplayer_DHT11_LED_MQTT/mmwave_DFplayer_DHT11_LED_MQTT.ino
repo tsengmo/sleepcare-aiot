@@ -4,13 +4,23 @@
   與原版 mmwave_DFplayer_DHT11_LED.ino 連動邏輯完全相同，
   差別只多 Wi-Fi + MQTT：每 2 秒把狀態 JSON 發布到
   broker.emqx.io:1883 的 stage2/sleepcare/room01，
-  供儀表板 https://tsengmo.github.io/stage2-sensor-integration/ 即時顯示。
+  供儀表板 https://tsengmo.github.io/sleepcare-aiot/ 即時顯示。
   使用前把下方 WIFI_SSID / WIFI_PASS 換成自己的 Wi-Fi 再燒錄。
   Wi-Fi / MQTT 連不上不會卡住主迴圈，連動照常運作、背景重連。
   連動規則：
     1. 呼吸率 → 音量控制
     2. 動作狀態 → 播放／暫停，同步 控制 LED 燈泡 (活動 → 點亮，靜止/無人 → 關閉)
     3. 背景定時讀取 DHT11 溫濕度
+  v1.1.0（往 SleepCare AIoT 目標圖推進）：
+    - 心率：解析 R60ABD1 Control 0x85 / Command 0x02（v2 亦收 0x01），
+      合理範圍 40~180 BPM。比照 mmwave-radar-heart-rate v1/v2 已驗證寫法，
+      該兩版皆無心率啟用幀、直接解析，故此處亦不送啟用幀。
+    - 情境模式：儀表板經 MQTT 下行 stage2/sleepcare/room01/cmd
+      送 {"mode":"bedtime|falling|night|wake|auto"}，LED 改 PWM 亮度分級
+      （睡前柔光／入睡漸暗／夜間低亮／起床漸亮）；auto 維持原連動。
+    - 夜間離床：動作由靜止轉無人且持續 5 秒，JSON leaveBed=true。
+    - JSON 新增 heartRate（過期/無數據 = -1）、mode、ledBrightness、leaveBed。
+      睡眠階段由儀表板推估，韌體不計算。
 */
 
 #include <Arduino.h>
@@ -26,6 +36,7 @@ const char* WIFI_PASS   = "YOUR_WIFI_PASSWORD";
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
 const char* MQTT_TOPIC  = "stage2/sleepcare/room01";
+const char* MQTT_CMD_TOPIC = "stage2/sleepcare/room01/cmd";
 const char* MQTT_CLIENT = "stage2-sleepcare-room01";
 
 WiFiClient   netClient;
@@ -78,6 +89,17 @@ int      volCur = VOL_MIN, volTarget = VOL_MIN;
 uint32_t tVolStep = 0, lastFrameMs = 0, lastStatusMs = 0;
 bool     playing = false, everPlayed = false, autoMode = true, showFrames = false;
 bool     everFrame = false;
+int      heartRate = -1;            // 即時心率 BPM，-1 = 無數據
+uint32_t tHeart = 0;
+#define HEART_STALE_MS 10000UL
+// 情境模式：0=auto 1=bedtime 睡前 2=falling 入睡漸暗 3=night 夜間低亮 4=wake 起床漸亮
+int      sceneMode = 0;
+uint32_t tSceneStart = 0;
+int      ledBrightness = 0;         // 0~255 PWM
+bool     leaveBed = false;
+int      prevMotion = -1;
+uint32_t tNoneStart = 0;            // 靜止→無人後持續計時起點，0=未觸發
+#define LEAVE_BED_MS 5000UL
 uint32_t okFrames = 0, sumErrors = 0;
 
 // DHT11 溫濕度變數
@@ -112,6 +134,10 @@ void printStatus();
 void printMenu();
 void serviceNetwork(uint32_t now);
 void publishStatus();
+void setLedBrightness(int v);
+void applyScene(uint32_t now);
+const char* sceneName();
+void onMqttMessage(char* topic, byte* payload, unsigned int length);
 
 void setup() {
   Serial.begin(115200);
@@ -119,9 +145,14 @@ void setup() {
   Serial.println();
   Serial.println(F("# === 雷達 + DFPlayer + DHT11 + LED 整合測試 ==="));
 
-  // 初始化 LED 腳位
-  pinMode(LED_PIN, OUTPUT);
-  digitalWrite(LED_PIN, LOW); // 預設關閉
+  // 初始化 LED 腳位（PWM 亮度分級，情境模式用；auto 模式 0/255 等同開關）
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(LED_PIN, 5000, 8);
+#else
+  ledcSetup(0, 5000, 8);
+  ledcAttachPin(LED_PIN, 0);
+#endif
+  setLedBrightness(0); // 預設關閉
 
   radarSerial.setRxBufferSize(1024);     
   radarSerial.begin(RADAR_BAUD, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
@@ -145,6 +176,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   mqtt.setServer(MQTT_BROKER, MQTT_PORT);
+  mqtt.setCallback(onMqttMessage);
   Serial.println(F("# Wi-Fi 連線中（背景），MQTT topic = stage2/sleepcare/room01"));
 
   lastFrameMs = lastStatusMs = tDhtRead = millis();
@@ -176,12 +208,12 @@ void loop() {
         break;
       case 'p': 
         startPlayback(); 
-        digitalWrite(LED_PIN, HIGH); // 手動播放同步點亮 LED
+        setLedBrightness(255); // 手動播放同步點亮 LED
         Serial.println(F("# 手動：播放並點亮 LED")); 
         break;
       case 'u': 
         pausePlayback(); 
-        digitalWrite(LED_PIN, LOW);  // 手動暫停同步關閉 LED
+        setLedBrightness(0);  // 手動暫停同步關閉 LED
         Serial.println(F("# 手動：暫停並關閉 LED")); 
         break;
       case '+': if (!autoMode) setVolumeNow(volCur + 1); else Serial.println(F("# 自動模式下音量由呼吸率控制")); break;
@@ -193,9 +225,22 @@ void loop() {
     }
   }
 
-  if (autoMode) {
+  if (sceneMode != 0) {
+    applyScene(now);              // 情境模式接管 LED 亮度與播放
+    if (autoMode) updateVolume(now);
+  } else if (autoMode) {
     updatePlaybackAndLed(now);
     updateVolume(now);
+  }
+  // 夜間離床：靜止(1) → 無人(0) 且持續 LEAVE_BED_MS
+  if (motion != prevMotion) {
+    if (prevMotion == 1 && motion == 0) tNoneStart = now;
+    if (motion != 0) { tNoneStart = 0; leaveBed = false; }
+    prevMotion = motion;
+  }
+  if (tNoneStart != 0 && motion == 0 && now - tNoneStart >= LEAVE_BED_MS && !leaveBed) {
+    leaveBed = true;
+    Serial.println(F("# [離床] 靜止轉無人持續，leaveBed=true"));
   }
 
   if (myDFPlayer.available()) handleDf(myDFPlayer.readType(), myDFPlayer.read());
@@ -249,11 +294,11 @@ void updatePlaybackAndLed(uint32_t now) {
   
   if (wantPlay) { 
     startPlayback(); 
-    digitalWrite(LED_PIN, HIGH); // 活動 → 點亮 LED
+    setLedBrightness(255); // 活動 → 點亮 LED
     Serial.println(F("# [連動] 活動 → 播放，點亮 LED")); 
   } else {          
     pausePlayback(); 
-    digitalWrite(LED_PIN, LOW);  // 靜止／無人 → 關閉 LED
+    setLedBrightness(0);  // 靜止／無人 → 關閉 LED
     Serial.println(F("# [連動] 靜止／無人 → 暫停，關閉 LED")); 
   }
 }
@@ -356,6 +401,11 @@ void applyFrame(uint8_t ctrl, uint8_t cmd, const uint8_t* d, uint16_t len) {
       Serial.printf("# [雷達] 動作狀態 = %d (%s)\n", motion, motion == 2 ? "活動" : motion == 1 ? "靜止" : "無人");
     }
   }
+  else if (ctrl == 0x85 && (cmd == 0x02 || cmd == 0x01)) {
+    // 心率（比照 mmwave-radar-heart-rate v1/v2：無啟用幀、直接解析，40~180 BPM）
+    int v = d[0];
+    if (v >= 40 && v <= 180) { heartRate = v; tHeart = now; }
+  }
   else if (ctrl == 0x81 && cmd == 0x02) {
     int v = d[0];
     if (v >= 1 && v <= 35) {
@@ -377,7 +427,7 @@ void printStatus() {
                 breathRaw, isnan(breathEma) ? 0.0f : breathEma, breathFresh ? "" : ",過期",
                 motion == 2 ? "活動" : motion == 1 ? "靜止" : motion == 0 ? "無人" : "?",
                 playing ? "播放中" : "暫停",
-                digitalRead(LED_PIN) ? "亮" : "滅",
+                ledBrightness > 0 ? "亮" : "滅",
                 volCur, volTarget);
 }
 
@@ -404,7 +454,8 @@ void serviceNetwork(uint32_t now) {
     if (now - tNetRetry >= 5000UL) {
       tNetRetry = now;
       if (mqtt.connect(MQTT_CLIENT)) {
-        Serial.println(F("# [OK] MQTT 已連線"));
+        mqtt.subscribe(MQTT_CMD_TOPIC);
+        Serial.println(F("# [OK] MQTT 已連線，已訂閱 cmd topic"));
       }
     }
     return;
@@ -412,18 +463,94 @@ void serviceNetwork(uint32_t now) {
   mqtt.loop();
 }
 
+void setLedBrightness(int v) {
+  if (v < 0) v = 0;
+  if (v > 255) v = 255;
+  ledBrightness = v;
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(LED_PIN, v);
+#else
+  ledcWrite(0, v);
+#endif
+}
+
+const char* sceneName() {
+  switch (sceneMode) {
+    case 1: return "bedtime";
+    case 2: return "falling";
+    case 3: return "night";
+    case 4: return "wake";
+    default: return "auto";
+  }
+}
+
+// 情境模式：LED PWM 分級＋播放。auto(0) 不進此函式，原連動不變。
+void applyScene(uint32_t now) {
+  uint32_t elapsed = now - tSceneStart;
+  switch (sceneMode) {
+    case 1: // 睡前：柔和暖光＋助眠音樂
+      setLedBrightness(180);
+      if (!playing) startPlayback();
+      break;
+    case 2: { // 入睡：60 秒漸暗 180→10，音樂繼續
+      int b = 180 - (int)(170UL * (elapsed > 60000UL ? 60000UL : elapsed) / 60000UL);
+      setLedBrightness(b);
+      if (!playing) startPlayback();
+      break;
+    }
+    case 3: // 夜間：低亮度夜燈；離床時稍微調亮導引
+      setLedBrightness(leaveBed ? 90 : 20);
+      if (playing) pausePlayback();
+      break;
+    case 4: { // 起床：60 秒漸亮 10→255＋音樂
+      int b = 10 + (int)(245UL * (elapsed > 60000UL ? 60000UL : elapsed) / 60000UL);
+      setLedBrightness(b);
+      if (!playing) startPlayback();
+      break;
+    }
+  }
+}
+
+// MQTT 下行指令：{"mode":"bedtime|falling|night|wake|auto"}
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  char buf[96];
+  unsigned int n = length < sizeof(buf) - 1 ? length : sizeof(buf) - 1;
+  memcpy(buf, payload, n);
+  buf[n] = '\0';
+  int next = -1;
+  if (strstr(buf, "\"bedtime\"")) next = 1;
+  else if (strstr(buf, "\"falling\"")) next = 2;
+  else if (strstr(buf, "\"night\"")) next = 3;
+  else if (strstr(buf, "\"wake\"")) next = 4;
+  else if (strstr(buf, "\"auto\"")) next = 0;
+  if (next >= 0 && next != sceneMode) {
+    sceneMode = next;
+    tSceneStart = millis();
+    Serial.printf("# [情境] mode = %s\n", sceneName());
+    if (sceneMode == 0) { // 回 auto：LED 交回原連動，下個 loop 依動作狀態決定
+      setLedBrightness(playing ? 255 : 0);
+    }
+  }
+}
+
 void publishStatus() {
   if (!mqtt.connected()) return;
-  char payload[256];
+  uint32_t now = millis();
+  int hr = (tHeart != 0 && now - tHeart < HEART_STALE_MS) ? heartRate : -1;
+  char payload[384];
   snprintf(payload, sizeof(payload),
     "{\"temp\":%.1f,\"humidity\":%.1f,\"breath\":%d,\"breathEma\":%.1f,"
-    "\"motion\":%d,\"playing\":%s,\"led\":%s,\"volume\":%d,\"volTarget\":%d,\"auto\":%s}",
+    "\"heartRate\":%d,\"motion\":%d,\"playing\":%s,\"led\":%s,\"ledBrightness\":%d,"
+    "\"volume\":%d,\"volTarget\":%d,\"auto\":%s,\"mode\":\"%s\",\"leaveBed\":%s}",
     temperature, humidity, breathRaw,
     isnan(breathEma) ? 0.0f : breathEma,
-    motion,
+    hr, motion,
     playing ? "true" : "false",
-    digitalRead(LED_PIN) ? "true" : "false",
+    ledBrightness > 0 ? "true" : "false",
+    ledBrightness,
     volCur, volTarget,
-    autoMode ? "true" : "false");
+    autoMode ? "true" : "false",
+    sceneName(),
+    leaveBed ? "true" : "false");
   mqtt.publish(MQTT_TOPIC, payload);
 }
