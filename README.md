@@ -22,7 +22,7 @@ APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式�
 - `Stage2_感測整合/Stage1b_雷達DFPlayer連動測試`：驗證雷達與 DFPlayer 可在同一塊 ESP32 上同時工作，呼吸率連動音量（呼吸越快音量越大，靜止／無人時暫停）
 - `Stage2_感測整合/毫米波+DFplayer+DHT11`：雷達 + DFPlayer + DHT11 溫濕度
 - `Stage2_感測整合/毫米波+DFplayer+DHT11+LED`：再加上 LED 指示（原版，只有序列埠顯示）
-- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。**要即時數據需把程式裡的 `YOUR-SSID` / `YOUR-PASSWORD` 換成自己的 Wi-Fi 後重新燒錄**；裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、motion、playing、led、volume、volTarget、auto）發布到 `broker.emqx.io:1883` 的 `stage2/sleepcare/room01`。Wi-Fi 連不上不會卡住連動，背景自動重連。
+- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。**要即時數據需把程式裡的 `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD` 換成自己的 Wi-Fi 後重新燒錄**；裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、motion、playing、led、volume、volTarget、auto）發布到 `broker.emqx.io:1883` 的 `stage2/sleepcare/room01`。Wi-Fi 連不上不會卡住連動，背景自動重連。
 
 ## 硬體接線
 

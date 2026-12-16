@@ -21,8 +21,8 @@
 #include <PubSubClient.h>
 
 // ---------- Wi-Fi / MQTT 設定（燒錄前換成自己的 Wi-Fi） ----------
-const char* WIFI_SSID   = "YOUR-SSID";
-const char* WIFI_PASS   = "YOUR-PASSWORD";
+const char* WIFI_SSID   = "YOUR_WIFI_SSID";
+const char* WIFI_PASS   = "YOUR_WIFI_PASSWORD";
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
 const char* MQTT_TOPIC  = "stage2/sleepcare/room01";
