@@ -36,3 +36,7 @@ APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式�
 連動規則：活動 → 播放＋LED 亮；靜止／無人 → 暫停＋LED 滅（2 秒防抖）；呼吸率 10～25 次/分（EMA 平滑）對應音量 5～25。
 
 碩班論文 SleepCare 相關。
+
+## 目標理想
+
+![SleepCare AIoT 目標理想圖](assets/SleepCare-AIoT-vision.jpg)
