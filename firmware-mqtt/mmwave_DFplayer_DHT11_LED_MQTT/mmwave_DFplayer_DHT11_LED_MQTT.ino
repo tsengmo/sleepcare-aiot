@@ -11,6 +11,9 @@
        自己燒錄版可填家裡/常用熱點，但切勿把真密碼推上公開 repo）
     3) WiFiManager 熱點 SleepCare-Setup（密碼 12345678，192.168.4.1）
        手機連上選網路輸密碼，成功後存入 Preferences
+  配網頁面為繁體中文介面（v1.2.0）：WiFiManager 內建語言無中文，
+  以 setTitle + setCustomHeadElement 注入 JS，載入後把按鈕/標籤/訊息
+  文字替換為繁中（不改函式庫、不用編譯旗標，Arduino IDE 直接燒）。
   已連網時可用儀表板「Wi-Fi 設定」經 MQTT 遠端掃描/切換
   （CMD_SCAN_WIFI / CMD_SET_WIFI:ssid|pass，失敗自動退回原 Wi-Fi）。
   長按 BOOT 鍵（GPIO0）3 秒清除所有配網紀錄並重啟。
@@ -52,6 +55,65 @@ const WifiCred DEFAULT_WIFI_LIST[] = {
 };
 const char* SETUP_AP_NAME = "SleepCare-Setup";  // 第 3 層配網熱點
 const char* SETUP_AP_PASS = "12345678";
+
+// 配網頁繁中化：只注入 <script>（不注入 <style>，避免覆蓋 WiFiManager 原 CSS）。
+// 頁面載入後依英文原文對照表替換按鈕、標籤、狀態訊息與 placeholder。
+const char WM_ZH_HEAD[] = R"WMZH(<script>
+document.addEventListener('DOMContentLoaded',function(){
+document.documentElement.lang='zh-Hant';
+var exact={
+'Configure WiFi':'設定 Wi-Fi','Configure WiFi (No Scan)':'設定 Wi-Fi（不掃描）',
+'Info':'裝置資訊','Setup':'參數設定','Close':'關閉','Restart':'重新啟動',
+'Exit':'離開','Erase':'清除設定','Erase WiFi Config':'清除 Wi-Fi 設定',
+'Update':'更新韌體','Save':'儲存','Saved':'已儲存','Back':'返回','Refresh':'重新掃描',
+'Password':'Wi-Fi 密碼','SSID':'Wi-Fi 名稱（SSID）','WiFiManager':'Wi-Fi 配網設定',
+'Config ESP':'設定 Wi-Fi','Credentials Saved':'Wi-Fi 設定已儲存',
+'Settings Saved':'設定已儲存','Setup Saved':'設定已儲存','Reset':'重置','options':'選項',
+'Static IP':'固定 IP','Static Gateway':'固定閘道','Static DNS':'固定 DNS','Subnet':'子網路遮罩',
+'Yes':'是','No':'否','Enabled':'已啟用','Disabled':'已停用','Unknown':'未知',
+'Connected':'已連線','Not Connected':'未連線','Autoconnect':'自動連線',
+'Chip Rev':'晶片版本','Last reset reason':'上次重置原因',
+'Acccess Point Hostname':'熱點主機名稱','Access Point Hostname':'熱點主機名稱',
+'Core Version':'核心版本','Boot Version':'開機程式版本',
+'Memory - Sketch Size':'記憶體－程式大小','Memory - Free Heap':'記憶體－可用 Heap',
+'Uptime':'開機時間','Chip ID':'晶片 ID','Flash Size':'Flash 大小','SDK Version':'SDK 版本',
+'CPU Frequency':'CPU 頻率','Access Point IP':'熱點 IP','Access Point MAC':'熱點 MAC',
+'Station IP':'裝置 IP','Station Gateway':'裝置閘道','Station Subnet':'裝置子網路遮罩',
+'DNS Server':'DNS 伺服器','Hostname':'主機名稱','Station MAC':'裝置 MAC','Temperature':'溫度',
+'Available Pages':'可用頁面','Page':'頁面','Function':'功能','Menu page.':'主選單頁。',
+'Parameter page':'參數頁','Information page':'裝置資訊頁','Reboot the device':'重新啟動裝置'};
+var phrases=[
+['No networks found. Refresh to scan again.','找不到 Wi-Fi 網路，請重新整理再掃描一次。'],
+['Saving Credentials','正在儲存 Wi-Fi 設定'],
+['Trying to connect ESP to network.','正在連線到該網路…'],
+['If it fails reconnect to AP to try again','若失敗，請重新連上配網熱點再試一次。'],
+['Authentication Failure','密碼驗證失敗'],['AP not found','找不到該 Wi-Fi 熱點'],
+['Could not Connect','無法連線'],['No AP set','尚未設定 Wi-Fi'],
+['Module will reset in a few seconds.','裝置將在幾秒後重新啟動。'],
+['You can close the page, portal will continue to run','可以關閉此頁面，配網熱點會繼續運作。'],
+['An Error Occured','發生錯誤'],['Exiting','正在離開配網…'],
+['Used / Total bytes','已使用 / 總容量（bytes）'],['bytes available','bytes 可用']];
+if(exact[document.title])document.title=exact[document.title];
+var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+var node;
+while(node=walker.nextNode()){
+  var t=node.nodeValue,trim=t.trim();
+  if(exact[trim]){node.nodeValue=t.replace(trim,exact[trim]);continue;}
+  var v=t;
+  for(var i=0;i<phrases.length;i++)v=v.split(phrases[i][0]).join(phrases[i][1]);
+  if(node.parentElement&&node.parentElement.closest&&node.parentElement.closest('.msg')){
+    v=v.replace(/^\s*to\s+/,'：').replace('with IP','IP 位址：');
+  }
+  if(node.parentElement&&node.parentElement.tagName==='DD'){
+    v=v.replace(' Mins ',' 分 ').replace(' Secs',' 秒');
+  }
+  if(v!==t)node.nodeValue=v;
+}
+var s=document.getElementById('s'),p=document.getElementById('p');
+if(s)s.placeholder='請點選上方網路，或輸入 Wi-Fi 名稱';
+if(p)p.placeholder='請輸入 Wi-Fi 密碼';
+});
+</script>)WMZH";
 #define BOOT_PIN 0                              // BOOT 鍵，長按 3 秒重置配網
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
@@ -635,6 +697,8 @@ void setup_wifi() {
   // 第 3 層：WiFiManager 配網熱點（手機連 SleepCare-Setup → 192.168.4.1）
   // 此期間主迴圈暫停（最長 180 秒），配網成功或逾時後恢復連動。
   Serial.println(F("# [Wi-Fi] 進入配網模式：手機連熱點 SleepCare-Setup（密碼 12345678）"));
+  wifiManager.setTitle("SleepCare AIoT 配網");
+  wifiManager.setCustomHeadElement(WM_ZH_HEAD);
   wifiManager.setConfigPortalTimeout(180);
   wifiManager.setConnectTimeout(15);
   if (wifiManager.startConfigPortal(SETUP_AP_NAME, SETUP_AP_PASS)) {
