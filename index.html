@@ -63,6 +63,12 @@
   .reportgrid .num{font-size:26px;font-weight:800}
   .reportgrid .lab{color:var(--muted);font-size:13px}
   .clearbtn{margin-top:12px;border:1px solid var(--line);background:var(--card2);color:var(--text);padding:8px 16px;border-radius:10px;cursor:pointer;font-size:14px}
+  .wifi .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .wifi button{border:1px solid var(--line);background:var(--card2);color:var(--text);padding:10px 18px;border-radius:12px;font-size:15px;cursor:pointer}
+  .wifi button:disabled{opacity:.45;cursor:not-allowed}
+  .wifi select,.wifi input[type=password]{background:#0e1730;border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:12px;font-size:15px;min-width:0}
+  .wifi select{flex:1 1 220px}
+  .wifi input[type=password]{flex:1 1 180px}
   footer{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.7}
   code{background:#0e1730;padding:1px 6px;border-radius:6px}
   @media (max-width:560px){
@@ -198,6 +204,19 @@
       <div class="slider"><label for="simHum">濕度</label><input id="simHum" type="range" min="20" max="95" step="1" value="60"><output id="simHumOut">60 %</output></div>
     </section>
 
+    <section class="card wide wifi">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M2 9a15 15 0 0 1 20 0M5.5 12.5a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1" fill="#4da3ff"/></svg>Wi-Fi 設定（裝置遠端切換）</h2>
+      <div class="row">
+        <button type="button" id="wifiScanBtn">掃描周遭 Wi-Fi</button>
+        <select id="wifiSelect" aria-label="選擇 Wi-Fi"><option value="">（先按掃描）</option></select>
+        <input type="password" id="wifiPass" placeholder="Wi-Fi 密碼" autocomplete="off">
+        <button type="button" id="wifiApplyBtn">套用切換</button>
+      </div>
+      <div class="sub" id="wifiResult">即時模式下，指令經 MQTT 送到裝置；切換失敗裝置會自動退回原 Wi-Fi，不會失聯。模擬模式僅示範介面。</div>
+      <div class="sub">裝置連不上任何 Wi-Fi 時會自己開熱點 <code>SleepCare-Setup</code>（密碼 12345678），手機連上後開 192.168.4.1 配網；長按裝置 BOOT 鍵 3 秒可清除配網紀錄。</div>
+      <div class="sub">注意：密碼經公開 MQTT broker 傳輸，展示／家用可接受；客戶正式部署建議改私有 broker。</div>
+    </section>
+
     <section class="card wide">
       <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93a4c8" stroke-width="2" stroke-linecap="round"><path d="M8 3v4M16 3v4M8 17v4M16 17v4M5 7h14v10H5z"/></svg>硬體接線</h2>
       <div class="tablewrap">
@@ -213,7 +232,7 @@
   </div>
 
   <footer>
-    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（填入自己的 Wi-Fi 後重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>stage2/sleepcare/room01</code>；情境模式按鈕經 <code>stage2/sleepcare/room01/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
+    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（三層配網：記憶上次 Wi-Fi → 預設清單 → 熱點 SleepCare-Setup 配網，換 Wi-Fi 不用重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>stage2/sleepcare/room01</code>；情境模式與 Wi-Fi 設定經 <code>stage2/sleepcare/room01/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
   </footer>
 </div>
 
@@ -485,8 +504,12 @@
     });
     client.on("message", function(topic, payload){
       if (mode !== "live") return;
+      var text = payload.toString();
+      if (text.indexOf("WIFI_LIST:") === 0){ onWifiList(text); return; }
+      if (text.indexOf("WIFI_SWITCH_OK:") === 0){ onWifiSwitch(true, text.slice(15)); return; }
+      if (text === "WIFI_SWITCH_FAIL"){ onWifiSwitch(false, ""); return; }
       try {
-        var d = JSON.parse(payload.toString());
+        var d = JSON.parse(text);
         setConn("on", "即時數據接收中");
         render(d);
       } catch(e){ /* 忽略非 JSON 訊息 */ }
@@ -541,6 +564,71 @@
       }
     });
   });
+  // --- Wi-Fi 設定（遠端掃描/切換，指令字串與韌體一致） ---
+  var wifiScanTimer = null, wifiSwitchTimer = null;
+  function wifiMsg(text){ $("wifiResult").textContent = text; }
+  function fillWifiList(ssids){
+    var sel = $("wifiSelect");
+    sel.innerHTML = "";
+    if (!ssids.length){
+      var empty = document.createElement("option");
+      empty.value = ""; empty.textContent = "（掃不到網路）";
+      sel.appendChild(empty);
+      return;
+    }
+    ssids.forEach(function(ssid){
+      var opt = document.createElement("option");
+      opt.value = ssid; opt.textContent = ssid;
+      sel.appendChild(opt);
+    });
+  }
+  function onWifiList(text){
+    if (wifiScanTimer){ clearTimeout(wifiScanTimer); wifiScanTimer = null; }
+    var ssids = text.split("\n").slice(1).filter(function(x){ return x.length > 0; });
+    fillWifiList(ssids);
+    wifiMsg("掃描完成，共 " + ssids.length + " 個網路，選一個輸入密碼後按「套用切換」。");
+    $("wifiScanBtn").disabled = false;
+  }
+  function onWifiSwitch(ok, ssid){
+    if (wifiSwitchTimer){ clearTimeout(wifiSwitchTimer); wifiSwitchTimer = null; }
+    $("wifiApplyBtn").disabled = false;
+    $("wifiPass").value = "";
+    wifiMsg(ok ? ("切換成功，裝置已連上「" + ssid + "」並記住，下次開機自動連。")
+               : "切換失敗（密碼錯誤或訊號太弱），裝置已自動退回原 Wi-Fi。");
+  }
+  $("wifiScanBtn").addEventListener("click", function(){
+    if (mode !== "live" || !client || !client.connected){
+      fillWifiList(["HomeWiFi-2.4G", "手機熱點範例", "Neighbor_5G"]);
+      wifiMsg("模擬模式示範清單；切到即時模式並等裝置上線後，掃描的是裝置周遭的真實網路。");
+      return;
+    }
+    $("wifiScanBtn").disabled = true;
+    wifiMsg("已送出掃描指令，等裝置回傳清單…");
+    client.publish(CMD_TOPIC, "CMD_SCAN_WIFI");
+    wifiScanTimer = setTimeout(function(){
+      wifiScanTimer = null;
+      $("wifiScanBtn").disabled = false;
+      wifiMsg("掃描逾時：裝置可能離線或韌體還是舊版（需燒錄三層配網版）。");
+    }, 15000);
+  });
+  $("wifiApplyBtn").addEventListener("click", function(){
+    var ssid = $("wifiSelect").value;
+    var pass = $("wifiPass").value;
+    if (!ssid){ wifiMsg("先掃描並選擇一個 Wi-Fi。"); return; }
+    if (mode !== "live" || !client || !client.connected){
+      wifiMsg("模擬模式僅示範介面，未送出；切到即時模式後才會真的切換裝置 Wi-Fi。");
+      return;
+    }
+    $("wifiApplyBtn").disabled = true;
+    wifiMsg("已送出切換指令，裝置試連「" + ssid + "」中（約 15–30 秒，期間數據會中斷）…");
+    client.publish(CMD_TOPIC, "CMD_SET_WIFI:" + ssid + "|" + pass);
+    wifiSwitchTimer = setTimeout(function(){
+      wifiSwitchTimer = null;
+      $("wifiApplyBtn").disabled = false;
+      wifiMsg("等不到切換結果：裝置可能還在退回原 Wi-Fi，或新網路連不上 MQTT；稍等看數據是否恢復。");
+    }, 45000);
+  });
+
   $("clearRecords").addEventListener("click", function(){
     try { localStorage.removeItem(REC_KEY); } catch(e){}
     minuteBuf = []; renderReport();
@@ -552,7 +640,8 @@
   // 供測試抽取純邏輯
   if (typeof window !== "undefined"){
     window.__stage2 = { volumeForBreath: volumeForBreath, linkageForMotion: linkageForMotion, motionLabel: motionLabel,
-      estimateStage: estimateStage, sceneOutput: sceneOutput, todayReport: todayReport, SCENES: SCENES };
+      estimateStage: estimateStage, sceneOutput: sceneOutput, todayReport: todayReport, SCENES: SCENES,
+      onWifiList: onWifiList, onWifiSwitch: onWifiSwitch };
   }
 })();
 </script>

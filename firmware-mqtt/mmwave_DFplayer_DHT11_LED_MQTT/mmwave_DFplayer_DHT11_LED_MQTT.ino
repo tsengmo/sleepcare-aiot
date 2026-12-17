@@ -5,7 +5,17 @@
   差別只多 Wi-Fi + MQTT：每 2 秒把狀態 JSON 發布到
   broker.emqx.io:1883 的 stage2/sleepcare/room01，
   供儀表板 https://tsengmo.github.io/sleepcare-aiot/ 即時顯示。
-  使用前把下方 WIFI_SSID / WIFI_PASS 換成自己的 Wi-Fi 再燒錄。
+  三層配網（免改程式換 Wi-Fi）：
+    1) Preferences 記住上次成功連上的 Wi-Fi（網頁切換/配網成功時寫入）
+    2) DEFAULT_WIFI_LIST 預設清單（公開版只有 placeholder，會自動跳過；
+       自己燒錄版可填家裡/常用熱點，但切勿把真密碼推上公開 repo）
+    3) WiFiManager 熱點 SleepCare-Setup（密碼 12345678，192.168.4.1）
+       手機連上選網路輸密碼，成功後存入 Preferences
+  已連網時可用儀表板「Wi-Fi 設定」經 MQTT 遠端掃描/切換
+  （CMD_SCAN_WIFI / CMD_SET_WIFI:ssid|pass，失敗自動退回原 Wi-Fi）。
+  長按 BOOT 鍵（GPIO0）3 秒清除所有配網紀錄並重啟。
+  注意：配網熱點開啟期間（最長 180 秒）主迴圈暫停、連動停止，
+  配網完成或逾時後恢復；一般開機第 1/2 層連上不會進熱點。
   Wi-Fi / MQTT 連不上不會卡住主迴圈，連動照常運作、背景重連。
   連動規則：
     1. 呼吸率 → 音量控制
@@ -28,11 +38,21 @@
 #include <DHT.h>
 #include <math.h>
 #include <WiFi.h>
+#include <WiFiManager.h>   // tzapu/WiFiManager（Arduino 程式庫管理員安裝）
+#include <Preferences.h>
 #include <PubSubClient.h>
 
-// ---------- Wi-Fi / MQTT 設定（燒錄前換成自己的 Wi-Fi） ----------
-const char* WIFI_SSID   = "YOUR_WIFI_SSID";
-const char* WIFI_PASS   = "YOUR_WIFI_PASSWORD";
+// ---------- Wi-Fi 三層配網 / MQTT 設定 ----------
+// 第 2 層預設清單：公開版只放 placeholder（程式會自動跳過 YOUR_ 開頭）。
+// 自己燒錄版可改成家裡路由器/常用手機熱點，多組就多加幾行；
+// 真密碼只留在自己電腦的副本，切勿推上公開 repo。
+struct WifiCred { const char* ssid; const char* pass; };
+const WifiCred DEFAULT_WIFI_LIST[] = {
+  { "YOUR_WIFI_SSID", "YOUR_WIFI_PASSWORD" },
+};
+const char* SETUP_AP_NAME = "SleepCare-Setup";  // 第 3 層配網熱點
+const char* SETUP_AP_PASS = "12345678";
+#define BOOT_PIN 0                              // BOOT 鍵，長按 3 秒重置配網
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
 const char* MQTT_TOPIC  = "stage2/sleepcare/room01";
@@ -41,7 +61,13 @@ const char* MQTT_CLIENT = "stage2-sleepcare-room01";
 
 WiFiClient   netClient;
 PubSubClient mqtt(netClient);
+WiFiManager  wifiManager;
+Preferences  prefs;
+String       currentSsid = "";   // 目前（上次成功）連上的 Wi-Fi，背景重連用
+String       currentPass = "";
+String       pendingWifiResult = "";  // 切換結果待 MQTT 重連後回報儀表板
 uint32_t tNetRetry = 0;
+uint32_t tBootPress = 0;
 
 // ---------- 腳位設定 ----------
 #define RADAR_RX_PIN 25
@@ -138,6 +164,12 @@ void setLedBrightness(int v);
 void applyScene(uint32_t now);
 const char* sceneName();
 void onMqttMessage(char* topic, byte* payload, unsigned int length);
+bool tryConnectWifi(const String& ssid, const String& pass, uint32_t timeoutMs);
+void saveWifiCred(const String& ssid, const String& pass);
+void setup_wifi();
+void handleScanWifi();
+void handleSetWifi(const String& arg);
+void checkBootReset(uint32_t now);
 
 void setup() {
   Serial.begin(115200);
@@ -172,12 +204,13 @@ void setup() {
   sendFrame(0x81, 0x00, 0x01); waitMs(80);
   sendFrame(0x80, 0x82, 0x0F); waitMs(80);
 
-  // Wi-Fi 非阻塞啟動：連不上也不等，serviceNetwork() 背景重連
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  pinMode(BOOT_PIN, INPUT_PULLUP);
+  // 三層配網：記憶 → 預設清單 → WiFiManager 熱點（見 setup_wifi）
+  setup_wifi();
   mqtt.setServer(MQTT_BROKER, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
-  Serial.println(F("# Wi-Fi 連線中（背景），MQTT topic = stage2/sleepcare/room01"));
+  mqtt.setBufferSize(1024);  // WIFI_LIST 清單較長，預設 256 不夠
+  Serial.println(F("# MQTT topic = stage2/sleepcare/room01"));
 
   lastFrameMs = lastStatusMs = tDhtRead = millis();
   printMenu();
@@ -196,6 +229,7 @@ void loop() {
   uint32_t now = millis();
 
   serviceNetwork(now);
+  checkBootReset(now);
   readEnvironment(now);
 
   while (Serial.available()) {
@@ -443,10 +477,12 @@ void printMenu() {
 // 連不上只在背景每 5 秒重試一次，絕不 delay 卡住雷達/連動主迴圈。
 void serviceNetwork(uint32_t now) {
   if (WiFi.status() != WL_CONNECTED) {
-    if (now - tNetRetry >= 5000UL) {
+    // 背景重連上次成功的 Wi-Fi；從未配網成功（currentSsid 空）就離線運作，
+    // 重開機或長按 BOOT 重置後會再進三層配網。
+    if (currentSsid.length() > 0 && now - tNetRetry >= 5000UL) {
       tNetRetry = now;
       WiFi.disconnect();
-      WiFi.begin(WIFI_SSID, WIFI_PASS);
+      WiFi.begin(currentSsid.c_str(), currentPass.c_str());
     }
     return;
   }
@@ -456,6 +492,10 @@ void serviceNetwork(uint32_t now) {
       if (mqtt.connect(MQTT_CLIENT)) {
         mqtt.subscribe(MQTT_CMD_TOPIC);
         Serial.println(F("# [OK] MQTT 已連線，已訂閱 cmd topic"));
+        if (pendingWifiResult.length() > 0) {  // Wi-Fi 切換結果補回報
+          mqtt.publish(MQTT_TOPIC, pendingWifiResult.c_str());
+          pendingWifiResult = "";
+        }
       }
     }
     return;
@@ -511,12 +551,18 @@ void applyScene(uint32_t now) {
   }
 }
 
-// MQTT 下行指令：{"mode":"bedtime|falling|night|wake|auto"}
+// MQTT 下行指令：
+//   {"mode":"bedtime|falling|night|wake|auto"}  情境模式
+//   CMD_SCAN_WIFI                               掃描周遭 Wi-Fi，回 WIFI_LIST 清單
+//   CMD_SET_WIFI:<ssid>|<password>              切換 Wi-Fi，失敗退回原網路
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
-  char buf[96];
+  char buf[192];  // ssid(32) + '|' + password(63) + 指令前綴
   unsigned int n = length < sizeof(buf) - 1 ? length : sizeof(buf) - 1;
   memcpy(buf, payload, n);
   buf[n] = '\0';
+  String msg(buf);
+  if (msg == "CMD_SCAN_WIFI") { handleScanWifi(); return; }
+  if (msg.startsWith("CMD_SET_WIFI:")) { handleSetWifi(msg.substring(13)); return; }
   int next = -1;
   if (strstr(buf, "\"bedtime\"")) next = 1;
   else if (strstr(buf, "\"falling\"")) next = 2;
@@ -530,6 +576,142 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     if (sceneMode == 0) { // 回 auto：LED 交回原連動，下個 loop 依動作狀態決定
       setLedBrightness(playing ? 255 : 0);
     }
+  }
+}
+
+// ======================= 三層配網 =======================
+// 試連一組 Wi-Fi，逾時回 false。等待期間持續 pumpRadar 不漏雷達幀。
+bool tryConnectWifi(const String& ssid, const String& pass, uint32_t timeoutMs) {
+  if (ssid.length() == 0) return false;
+  Serial.printf("# [Wi-Fi] 試連 %s ...\n", ssid.c_str());
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  delay(100);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  uint32_t t0 = millis();
+  while (millis() - t0 < timeoutMs) {
+    if (WiFi.status() == WL_CONNECTED) {
+      Serial.printf("# [Wi-Fi] 已連上 %s，IP=%s\n", ssid.c_str(),
+                    WiFi.localIP().toString().c_str());
+      return true;
+    }
+    pumpRadar();
+    delay(50);
+  }
+  Serial.printf("# [Wi-Fi] %s 連線逾時\n", ssid.c_str());
+  return false;
+}
+
+void saveWifiCred(const String& ssid, const String& pass) {
+  prefs.begin("sleepcare", false);
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", pass);
+  prefs.end();
+  currentSsid = ssid;
+  currentPass = pass;
+}
+
+void setup_wifi() {
+  WiFi.mode(WIFI_STA);
+  // 第 1 層：Preferences 記住的上次成功網路（10 秒）
+  prefs.begin("sleepcare", true);
+  String savedSsid = prefs.getString("ssid", "");
+  String savedPass = prefs.getString("pass", "");
+  prefs.end();
+  if (savedSsid.length() > 0 && tryConnectWifi(savedSsid, savedPass, 10000UL)) {
+    currentSsid = savedSsid;
+    currentPass = savedPass;
+    return;
+  }
+  // 第 2 層：預設清單逐組試（每組 10 秒，跳過 placeholder 與已試過的）
+  for (size_t i = 0; i < sizeof(DEFAULT_WIFI_LIST) / sizeof(DEFAULT_WIFI_LIST[0]); i++) {
+    String ssid = DEFAULT_WIFI_LIST[i].ssid;
+    if (ssid.startsWith("YOUR_") || ssid == savedSsid) continue;
+    if (tryConnectWifi(ssid, DEFAULT_WIFI_LIST[i].pass, 10000UL)) {
+      saveWifiCred(ssid, DEFAULT_WIFI_LIST[i].pass);
+      return;
+    }
+  }
+  // 第 3 層：WiFiManager 配網熱點（手機連 SleepCare-Setup → 192.168.4.1）
+  // 此期間主迴圈暫停（最長 180 秒），配網成功或逾時後恢復連動。
+  Serial.println(F("# [Wi-Fi] 進入配網模式：手機連熱點 SleepCare-Setup（密碼 12345678）"));
+  wifiManager.setConfigPortalTimeout(180);
+  wifiManager.setConnectTimeout(15);
+  if (wifiManager.startConfigPortal(SETUP_AP_NAME, SETUP_AP_PASS)) {
+    saveWifiCred(WiFi.SSID(), WiFi.psk());
+    Serial.printf("# [Wi-Fi] 配網完成，已儲存 %s\n", currentSsid.c_str());
+  } else {
+    Serial.println(F("# [Wi-Fi] 配網逾時/失敗，離線運作；重開機或長按 BOOT 3 秒可再配網"));
+    WiFi.mode(WIFI_STA);
+  }
+}
+
+// 遠端掃描：回傳 "WIFI_LIST:\n<ssid1>\n<ssid2>..."（依訊號強度、去重、最多 20 個）
+// 發到既有狀態 topic，儀表板以 WIFI_LIST: 前綴辨識，不影響 JSON 數據流。
+void handleScanWifi() {
+  Serial.println(F("# [Wi-Fi] 遠端掃描中..."));
+  int n = WiFi.scanNetworks();
+  String out = "WIFI_LIST:";
+  int added = 0;
+  // scanNetworks 結果未排序，簡單挑選：由強到弱逐輪取未加入者
+  bool used[64] = { false };
+  for (int round = 0; round < n && added < 20; round++) {
+    int best = -1;
+    for (int i = 0; i < n && i < 64; i++) {
+      if (used[i] || WiFi.SSID(i).length() == 0) continue;
+      if (best < 0 || WiFi.RSSI(i) > WiFi.RSSI(best)) best = i;
+    }
+    if (best < 0) break;
+    used[best] = true;
+    String ssid = WiFi.SSID(best);
+    if (out.indexOf("\n" + ssid + "\n") >= 0) continue;  // 去重（同名多 AP）
+    out += "\n" + ssid;
+    added++;
+  }
+  WiFi.scanDelete();
+  mqtt.publish(MQTT_TOPIC, out.c_str());
+  Serial.printf("# [Wi-Fi] 掃描回傳 %d 個網路\n", added);
+}
+
+// 遠端切換：試連新 Wi-Fi 15 秒，成功寫 Preferences；失敗退回原 Wi-Fi。
+// 切換期間 MQTT 會斷線，結果存 pendingWifiResult，MQTT 重連後補發
+// WIFI_SWITCH_OK:<ssid> / WIFI_SWITCH_FAIL 給儀表板。
+void handleSetWifi(const String& arg) {
+  int sep = arg.indexOf('|');
+  if (sep <= 0) { pendingWifiResult = "WIFI_SWITCH_FAIL"; return; }
+  String newSsid = arg.substring(0, sep);
+  String newPass = arg.substring(sep + 1);
+  String oldSsid = currentSsid;
+  String oldPass = currentPass;
+  Serial.printf("# [Wi-Fi] 遠端切換到 %s ...\n", newSsid.c_str());
+  if (mqtt.connected()) mqtt.disconnect();
+  if (tryConnectWifi(newSsid, newPass, 15000UL)) {
+    saveWifiCred(newSsid, newPass);
+    pendingWifiResult = "WIFI_SWITCH_OK:" + newSsid;
+    Serial.println(F("# [Wi-Fi] 切換成功，已儲存"));
+  } else {
+    Serial.println(F("# [Wi-Fi] 切換失敗，退回原 Wi-Fi"));
+    if (oldSsid.length() > 0) tryConnectWifi(oldSsid, oldPass, 10000UL);
+    pendingWifiResult = "WIFI_SWITCH_FAIL";
+  }
+  tNetRetry = 0;  // 讓 serviceNetwork 立刻重連 MQTT 並補發結果
+}
+
+// BOOT 鍵（GPIO0）長按 3 秒：清除 Preferences + WiFiManager 設定並重啟進配網
+void checkBootReset(uint32_t now) {
+  if (digitalRead(BOOT_PIN) == LOW) {
+    if (tBootPress == 0) tBootPress = now;
+    else if (now - tBootPress >= 3000UL) {
+      Serial.println(F("# [重置] BOOT 長按 3 秒，清除配網紀錄並重啟"));
+      prefs.begin("sleepcare", false);
+      prefs.clear();
+      prefs.end();
+      wifiManager.resetSettings();
+      delay(300);
+      ESP.restart();
+    }
+  } else {
+    tBootPress = 0;
   }
 }
 

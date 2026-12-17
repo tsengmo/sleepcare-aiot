@@ -23,7 +23,26 @@ APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式�
 - `Stage2_感測整合/Stage1b_雷達DFPlayer連動測試`：驗證雷達與 DFPlayer 可在同一塊 ESP32 上同時工作，呼吸率連動音量（呼吸越快音量越大，靜止／無人時暫停）
 - `Stage2_感測整合/毫米波+DFplayer+DHT11`：雷達 + DFPlayer + DHT11 溫濕度
 - `Stage2_感測整合/毫米波+DFplayer+DHT11+LED`：再加上 LED 指示（原版，只有序列埠顯示）
-- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。**要即時數據需把程式裡的 `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD` 換成自己的 Wi-Fi 後重新燒錄**；裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、heartRate、motion、playing、led、ledBrightness、volume、volTarget、auto、mode、leaveBed）發布到 `broker.emqx.io:1883` 的 `stage2/sleepcare/room01`，並訂閱 `stage2/sleepcare/room01/cmd` 接收情境模式指令 `{"mode":"bedtime|falling|night|wake|auto"}`。心率解析 R60ABD1 Control 0x85（比照 mmwave-vital-signs v1/v2，無啟用幀直接解析，40～180 BPM；無數據／過期 heartRate=-1）。夜間離床：動作由靜止轉無人持續 5 秒 leaveBed=true。Wi-Fi 連不上不會卡住連動，背景自動重連。
+- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、heartRate、motion、playing、led、ledBrightness、volume、volTarget、auto、mode、leaveBed）發布到 `broker.emqx.io:1883` 的 `stage2/sleepcare/room01`，並訂閱 `stage2/sleepcare/room01/cmd` 接收情境模式指令 `{"mode":"bedtime|falling|night|wake|auto"}` 與 Wi-Fi 指令（見下方配網）。心率解析 R60ABD1 Control 0x85（比照 mmwave-vital-signs v1/v2，無啟用幀直接解析，40～180 BPM；無數據／過期 heartRate=-1）。夜間離床：動作由靜止轉無人持續 5 秒 leaveBed=true。Wi-Fi 連不上不會卡住連動，背景自動重連。
+
+### 三層配網（換 Wi-Fi 免重燒）
+
+韌體開機依序嘗試連網，不會卡死：
+
+1. **記憶優先**：Preferences 存的上次成功 Wi-Fi（試連 10 秒）。網頁切換／配網成功都會寫入，下次開機自動連。
+2. **預設清單**：程式內 `DEFAULT_WIFI_LIST` 逐組試（每組 10 秒）。公開版只有 placeholder `YOUR_WIFI_SSID` / `YOUR_WIFI_PASSWORD`（自動跳過）；自己燒錄版可填家裡路由器／常用熱點，**真密碼只留在自己副本，切勿推上公開 repo**。
+3. **熱點救援**：全連不上時裝置開熱點 `SleepCare-Setup`（密碼 `12345678`），手機連上後開 `192.168.4.1` 選網路輸密碼。配網期間主迴圈暫停（最長 180 秒逾時），完成或逾時後恢復連動。
+
+已連網時可用儀表板「Wi-Fi 設定」遠端換網路（免碰板子）：按「掃描周遭 Wi-Fi」→ 裝置回傳清單（`CMD_SCAN_WIFI`）→ 選 SSID 輸密碼按「套用切換」（`CMD_SET_WIFI:ssid|password`，試連 15 秒）；成功寫入記憶，失敗自動退回原 Wi-Fi 並回報，不會失聯。長按裝置 **BOOT 鍵（GPIO0）3 秒**清除所有配網紀錄並重啟進配網。
+
+> ⚠ 安全註記：遠端切換的 Wi-Fi 密碼經公開 MQTT broker（broker.emqx.io）明文傳輸，展示／家用可接受；客戶正式部署建議改私有 broker 或只用熱點配網。配網熱點密碼 `12345678` 為固定值，正式產品建議每台不同。
+
+燒錄前需在 Arduino IDE 程式庫管理員安裝：**WiFiManager**（tzapu）、PubSubClient、DHT sensor library、DFRobotDFPlayerMini。首次燒錄後若裝置連不上舊 Wi-Fi，會自動開 `SleepCare-Setup` 熱點，手機配一次即可，之後換 Wi-Fi 用儀表板切換或長按 BOOT 重配，都不用再燒錄。
+
+### 版本紀錄
+
+- v1.1.1：修正儀表板模式欄位顯示（目前 Release）。
+- 未發布（待實機燒錄驗證）：MQTT 韌體三層配網＋儀表板 Wi-Fi 設定區塊；MQTT broker／topic／JSON payload 不變，舊儀表板與新韌體相容。
 
 ## 硬體接線
 
