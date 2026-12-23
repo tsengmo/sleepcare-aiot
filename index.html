@@ -69,6 +69,10 @@
   .wifi select,.wifi input[type=password]{background:#0e1730;border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:12px;font-size:15px;min-width:0}
   .wifi select{flex:1 1 220px}
   .wifi input[type=password]{flex:1 1 180px}
+  .concept{display:none;margin:0 0 14px}
+  .concept.show{display:block}
+  .concept img{width:100%;height:auto;border-radius:var(--radius);border:1px solid var(--line);display:block}
+  .concept .cap{color:var(--muted);font-size:14px;margin-top:8px;line-height:1.7}
   footer{color:var(--muted);font-size:13px;margin-top:22px;line-height:1.7}
   code{background:#0e1730;padding:1px 6px;border-radius:6px}
   @media (max-width:560px){
@@ -94,8 +98,14 @@
   <div class="modebar">
     <button id="btnSim" class="active" type="button">模擬模式</button>
     <button id="btnLive" type="button">即時模式（MQTT）</button>
+    <button id="btnConcept" type="button">🌙 產品概念</button>
     <div class="status"><span class="dot" id="connDot"></span><span id="connText">模擬數據</span></div>
   </div>
+
+  <section class="concept" id="conceptPanel">
+    <img src="assets/SleepCare-AIoT-vision.jpg" alt="SleepCare AIoT 產品概念圖：毫米波雷達非接觸睡眠監控、環境溫濕度、智慧助眠燈光與音樂、手機遠端管理">
+    <div class="cap">SleepCare AIoT 產品概念：R60ABD1 毫米波雷達非接觸量測呼吸／心率／活動，DHT11 環境溫濕度，DFPlayer 助眠音樂＋LED 情境燈光，ESP32 經 Wi-Fi／MQTT 把數據送到手機查看。睡眠階段為推估，非醫療診斷。</div>
+  </section>
 
   <div class="banner" id="leaveBanner">⚠ 夜間離床提醒：偵測到由靜止轉為無人並持續，請確認使用者安全。</div>
 
@@ -629,6 +639,13 @@
     }, 45000);
   });
 
+  $("btnConcept").addEventListener("click", function(){
+    var p = $("conceptPanel");
+    var show = !p.classList.contains("show");
+    p.classList.toggle("show", show);
+    $("btnConcept").classList.toggle("active", show);
+    if (show) p.scrollIntoView({behavior:"smooth", block:"start"});
+  });
   $("clearRecords").addEventListener("click", function(){
     try { localStorage.removeItem(REC_KEY); } catch(e){}
     minuteBuf = []; renderReport();
