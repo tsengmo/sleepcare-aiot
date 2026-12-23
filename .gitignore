@@ -1,0 +1,13 @@
+# OS / 編輯器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# 建置產物
+node_modules/
+dist/
+build/
+*.log
+# 本機設定與密鑰（勿提交真實憑證）
+.env
+*.local
