@@ -7,7 +7,7 @@ R60ABD1 毫米波雷達 + DFPlayer Mini + DHT11 + LED 感測整合測試，附�
 **https://tsengmo.github.io/sleepcare-aiot/**
 
 - 模擬模式（預設）：離線可用，模擬活動／靜止／無人、呼吸率、心率、溫濕度，連動邏輯與韌體相同（活動 → 播放＋LED 亮、呼吸率 10～25 → 音量 5～25）。
-- 即時模式：透過 MQTT（`wss://broker.emqx.io:8084/mqtt`，topic `stage2/sleepcare/room01`）顯示裝置即時數據；情境模式按鈕經 `stage2/sleepcare/room01/cmd` 下行控制裝置。
+- 即時模式：透過 MQTT（`wss://broker.emqx.io:8084/mqtt`，topic `sleepcare/<配對碼>`（裝置首次開機隨機產生 8 碼配對碼存 NVS，序列埠印出；dashboard 輸入配對碼才進即時模式））顯示裝置即時數據；情境模式按鈕經 `sleepcare/<配對碼>/cmd` 下行控制裝置。
 - v1.1.0 往目標圖推進：心率顯示、睡眠階段推估（清醒／淺睡／深睡／離床，啟發式推估、非醫療診斷）、智慧情境模式四級（睡前柔光／入睡漸暗／夜間低亮／起床漸亮，LED PWM 亮度分級）、夜間離床提醒、今日睡眠報告（localStorage 每分鐘摘要：睡眠時長、平均呼吸／心率、離床次數、平均溫濕度，可清除）。
 
 ## 下載（最新版）
@@ -22,7 +22,7 @@ APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式�
 - `Stage2_感測整合/Stage1b_雷達DFPlayer連動測試`：驗證雷達與 DFPlayer 可在同一塊 ESP32 上同時工作，呼吸率連動音量（呼吸越快音量越大，靜止／無人時暫停）
 - `Stage2_感測整合/毫米波+DFplayer+DHT11`：雷達 + DFPlayer + DHT11 溫濕度
 - `Stage2_感測整合/毫米波+DFplayer+DHT11+LED`：再加上 LED 指示（原版，只有序列埠顯示）
-- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、heartRate、motion、playing、led、ledBrightness、volume、volTarget、auto、mode、leaveBed）發布到 `broker.emqx.io:1883` 的 `stage2/sleepcare/room01`，並訂閱 `stage2/sleepcare/room01/cmd` 接收情境模式指令 `{"mode":"bedtime|falling|night|wake|auto"}` 與 Wi-Fi 指令（見下方配網）。心率解析 R60ABD1 Control 0x85（比照 mmwave-vital-signs v1/v2，無啟用幀直接解析，40～180 BPM；無數據／過期 heartRate=-1）。夜間離床：動作由靜止轉無人持續 5 秒 leaveBed=true。Wi-Fi 連不上不會卡住連動，背景自動重連。
+- `firmware-mqtt/mmwave_DFplayer_DHT11_LED_MQTT`：MQTT 版，連動邏輯與原版相同，多了 Wi-Fi + MQTT 上傳。裝置每 2 秒把 JSON（temp、humidity、breath、breathEma、heartRate、motion、playing、led、ledBrightness、volume、volTarget、auto、mode、leaveBed）發布到 `broker.emqx.io:1883` 的 `sleepcare/<配對碼>`，並訂閱 `sleepcare/<配對碼>/cmd` 接收情境模式指令 `{"mode":"bedtime|falling|night|wake|auto"}` 與 Wi-Fi 指令（見下方配網）。心率解析 R60ABD1 Control 0x85（比照 mmwave-vital-signs v1/v2，無啟用幀直接解析，40～180 BPM；無數據／過期 heartRate=-1）。夜間離床：動作由靜止轉無人持續 5 秒 leaveBed=true。Wi-Fi 連不上不會卡住連動，背景自動重連。
 
 ### 三層配網（換 Wi-Fi 免重燒）
 
