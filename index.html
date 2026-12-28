@@ -162,7 +162,7 @@
       <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#93a4c8" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>最後更新</h2>
       <div class="big" id="updatedText" style="font-size:clamp(22px,4vw,30px)">--</div>
       <div class="sub">模式：<span id="autoText">--</span></div>
-      <div class="sub">MQTT topic：<code>stage2/sleepcare/room01</code></div>
+      <div class="sub">配對碼：<input id="pairCode" maxlength="8" placeholder="裝置配對碼" style="width:9em;text-transform:uppercase"> <button type="button" id="pairSave">儲存</button></div>
     </section>
 
     <section class="card wide scene">
@@ -242,7 +242,7 @@
   </div>
 
   <footer>
-    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（三層配網：記憶上次 Wi-Fi → 預設清單 → 熱點 SleepCare-Setup 配網，換 Wi-Fi 不用重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>stage2/sleepcare/room01</code>；情境模式與 Wi-Fi 設定經 <code>stage2/sleepcare/room01/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
+    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（三層配網：記憶上次 Wi-Fi → 預設清單 → 熱點 SleepCare-Setup 配網，換 Wi-Fi 不用重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>sleepcare/&lt;配對碼&gt;</code>；情境模式與 Wi-Fi 設定經 <code>sleepcare/&lt;配對碼&gt;/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
   </footer>
 </div>
 
@@ -250,8 +250,9 @@
 <script>
 (function(){
   "use strict";
-  var TOPIC = "stage2/sleepcare/room01";
-  var CMD_TOPIC = "stage2/sleepcare/room01/cmd";
+  var pair = (localStorage.getItem("sleepcarePair") || "").toUpperCase();
+  var TOPIC = pair ? "sleepcare/" + pair : "";
+  var CMD_TOPIC = pair ? TOPIC + "/cmd" : "";
   var SCENES = {
     auto:    { label: "自動連動", desc: "自動連動（活動播放＋開燈、呼吸率控制音量）" },
     bedtime: { label: "睡前模式", desc: "睡前模式：柔和暖光（亮度 180）＋助眠音樂" },
@@ -499,13 +500,14 @@
   }
 
   function startLive(){
+    if (!pair){ setConn("off", "請先輸入裝置配對碼（序列埠監控視窗顯示）再切即時模式"); return; }
     if (typeof mqtt === "undefined"){
       setConn("off", "MQTT 函式庫載入失敗（離線？）模擬模式仍可用");
       return;
     }
     setConn("", "連線 broker.emqx.io 中…");
     client = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
-      clientId: "stage2-dashboard-" + Math.random().toString(16).slice(2, 10),
+      clientId: "sleepcare-dashboard-" + Math.random().toString(16).slice(2, 10),
       connectTimeout: 8000, reconnectPeriod: 5000
     });
     client.on("connect", function(){
@@ -528,6 +530,15 @@
     client.on("offline", function(){ setConn("off", "MQTT 離線，自動重連中…"); });
   }
 
+  var pairInput = $("pairCode"); if (pairInput) pairInput.value = pair;
+  var pairBtn = $("pairSave");
+  if (pairBtn) pairBtn.addEventListener("click", function(){
+    pair = pairInput.value.trim().toUpperCase();
+    localStorage.setItem("sleepcarePair", pair);
+    TOPIC = pair ? "sleepcare/" + pair : ""; CMD_TOPIC = pair ? TOPIC + "/cmd" : "";
+    if (client) { client.end(true); client = null; }
+    if (mode === "live") startLive();
+  });
   $("btnSim").addEventListener("click", function(){ setMode("sim"); });
   $("btnLive").addEventListener("click", function(){ setMode("live"); });
 

@@ -3,7 +3,7 @@
   ------------------------------------------------------------
   與原版 mmwave_DFplayer_DHT11_LED.ino 連動邏輯完全相同，
   差別只多 Wi-Fi + MQTT：每 2 秒把狀態 JSON 發布到
-  broker.emqx.io:1883 的 stage2/sleepcare/room01，
+  broker.emqx.io:1883 的 sleepcare/<配對碼>，
   供儀表板 https://tsengmo.github.io/sleepcare-aiot/ 即時顯示。
   三層配網（免改程式換 Wi-Fi）：
     1) Preferences 記住上次成功連上的 Wi-Fi（網頁切換/配網成功時寫入）
@@ -28,7 +28,7 @@
     - 心率：解析 R60ABD1 Control 0x85 / Command 0x02（v2 亦收 0x01），
       合理範圍 40~180 BPM。比照 mmwave-radar-heart-rate v1/v2 已驗證寫法，
       該兩版皆無心率啟用幀、直接解析，故此處亦不送啟用幀。
-    - 情境模式：儀表板經 MQTT 下行 stage2/sleepcare/room01/cmd
+    - 情境模式：儀表板經 MQTT 下行 sleepcare/<配對碼>/cmd
       送 {"mode":"bedtime|falling|night|wake|auto"}，LED 改 PWM 亮度分級
       （睡前柔光／入睡漸暗／夜間低亮／起床漸亮）；auto 維持原連動。
     - 夜間離床：動作由靜止轉無人且持續 5 秒，JSON leaveBed=true。
@@ -117,9 +117,23 @@ if(p)p.placeholder='請輸入 Wi-Fi 密碼';
 #define BOOT_PIN 0                              // BOOT 鍵，長按 3 秒重置配網
 const char* MQTT_BROKER = "broker.emqx.io";
 const int   MQTT_PORT   = 1883;
-const char* MQTT_TOPIC  = "stage2/sleepcare/room01";
-const char* MQTT_CMD_TOPIC = "stage2/sleepcare/room01/cmd";
-const char* MQTT_CLIENT = "stage2-sleepcare-room01";
+// 配對碼：裝置首次開機隨機產生 8 碼存 NVS，topic 含配對碼，
+// 避免公開 broker 上固定 topic 被任何人讀取/注入。BOOT 長按重置會換新碼。
+String pairCode, mqttTopic, mqttCmdTopic, mqttClientId;
+void loadPairCode() {
+  prefs.begin("sleepcare", false);
+  pairCode = prefs.getString("pair", "");
+  if (pairCode.length() != 8) {
+    const char* cs = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    pairCode = "";
+    for (int i = 0; i < 8; i++) pairCode += cs[esp_random() % 32];
+    prefs.putString("pair", pairCode);
+  }
+  prefs.end();
+  mqttTopic = "sleepcare/" + pairCode;
+  mqttCmdTopic = mqttTopic + "/cmd";
+  mqttClientId = "sleepcare-" + pairCode + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+}
 
 WiFiClient   netClient;
 PubSubClient mqtt(netClient);
@@ -269,10 +283,11 @@ void setup() {
   pinMode(BOOT_PIN, INPUT_PULLUP);
   // 三層配網：記憶 → 預設清單 → WiFiManager 熱點（見 setup_wifi）
   setup_wifi();
+  loadPairCode();
   mqtt.setServer(MQTT_BROKER, MQTT_PORT);
   mqtt.setCallback(onMqttMessage);
   mqtt.setBufferSize(1024);  // WIFI_LIST 清單較長，預設 256 不夠
-  Serial.println(F("# MQTT topic = stage2/sleepcare/room01"));
+  Serial.printf("# 配對碼 = %s（儀表板即時模式輸入此碼）\n", pairCode.c_str());
 
   lastFrameMs = lastStatusMs = tDhtRead = millis();
   printMenu();
@@ -551,11 +566,11 @@ void serviceNetwork(uint32_t now) {
   if (!mqtt.connected()) {
     if (now - tNetRetry >= 5000UL) {
       tNetRetry = now;
-      if (mqtt.connect(MQTT_CLIENT)) {
-        mqtt.subscribe(MQTT_CMD_TOPIC);
+      if (mqtt.connect(mqttClientId.c_str())) {
+        mqtt.subscribe(mqttCmdTopic.c_str());
         Serial.println(F("# [OK] MQTT 已連線，已訂閱 cmd topic"));
         if (pendingWifiResult.length() > 0) {  // Wi-Fi 切換結果補回報
-          mqtt.publish(MQTT_TOPIC, pendingWifiResult.c_str());
+          mqtt.publish(mqttTopic.c_str(), pendingWifiResult.c_str());
           pendingWifiResult = "";
         }
       }
@@ -733,7 +748,7 @@ void handleScanWifi() {
     added++;
   }
   WiFi.scanDelete();
-  mqtt.publish(MQTT_TOPIC, out.c_str());
+  mqtt.publish(mqttTopic.c_str(), out.c_str());
   Serial.printf("# [Wi-Fi] 掃描回傳 %d 個網路\n", added);
 }
 
@@ -798,5 +813,5 @@ void publishStatus() {
     autoMode ? "true" : "false",
     sceneName(),
     leaveBed ? "true" : "false");
-  mqtt.publish(MQTT_TOPIC, payload);
+  mqtt.publish(mqttTopic.c_str(), payload);
 }
