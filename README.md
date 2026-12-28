@@ -6,7 +6,7 @@ R60ABD1 毫米波雷達 + DFPlayer Mini + DHT11 + LED 感測整合測試，附�
 
 **https://tsengmo.github.io/sleepcare-aiot/**
 
-- 模擬模式（預設）：離線可用，模擬活動／靜止／無人、呼吸率、心率、溫濕度，連動邏輯與韌體相同（活動 → 播放＋LED 亮、呼吸率 10～25 → 音量 5～25）。
+- 即時模式（預設）：等待裝置連線，不顯示假數據。模擬模式為明確標示的示範選項，離線可用，模擬活動／靜止／無人、呼吸率、心率、溫濕度，連動邏輯與韌體相同（活動 → 播放＋LED 亮、呼吸率 10～25 → 音量 5～25）。
 - 即時模式：透過 MQTT（`wss://broker.emqx.io:8084/mqtt`，topic `sleepcare/<配對碼>`（裝置首次開機隨機產生 8 碼配對碼存 NVS，序列埠印出；dashboard 輸入配對碼才進即時模式））顯示裝置即時數據；情境模式按鈕經 `sleepcare/<配對碼>/cmd` 下行控制裝置。
 - v1.1.0 往目標圖推進：心率顯示、睡眠階段推估（清醒／淺睡／深睡／離床，啟發式推估、非醫療診斷）、智慧情境模式四級（睡前柔光／入睡漸暗／夜間低亮／起床漸亮，LED PWM 亮度分級）、夜間離床提醒、今日睡眠報告（localStorage 每分鐘摘要：睡眠時長、平均呼吸／心率、離床次數、平均溫濕度，可清除）。
 
@@ -15,7 +15,7 @@ R60ABD1 毫米波雷達 + DFPlayer Mini + DHT11 + LED 感測整合測試，附�
 - Android APK 與 Windows EXE：到 [最新 Release](https://github.com/tsengmo/sleepcare-aiot/releases/latest) 下載
 - Release 頁：https://github.com/tsengmo/sleepcare-aiot/releases/latest
 
-APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式需要網路。
+APK／EXE 內含儀表板本體，預設即時模式（需網路與配對碼）；示範模式離線可看。
 
 ## 韌體
 
