@@ -96,10 +96,10 @@
   </header>
 
   <div class="modebar">
-    <button id="btnSim" class="active" type="button">模擬模式</button>
-    <button id="btnLive" type="button">即時模式（MQTT）</button>
+    <button id="btnLive" class="active" type="button">即時模式（MQTT）</button>
+    <button id="btnSim" type="button">示範數據（模擬）</button>
     <button id="btnConcept" type="button">🌙 產品概念</button>
-    <div class="status"><span class="dot" id="connDot"></span><span id="connText">模擬數據</span></div>
+    <div class="status"><span class="dot" id="connDot"></span><span id="connText">等待配對碼／連線…</span></div>
   </div>
 
   <section class="concept" id="conceptPanel">
@@ -187,7 +187,7 @@
         <div><div class="num" id="repTemp">--</div><div class="lab">平均溫度（°C）</div></div>
         <div><div class="num" id="repHum">--</div><div class="lab">平均濕度（%）</div></div>
       </div>
-      <div class="sub">每分鐘一筆摘要存於此裝置 localStorage（模擬／即時皆累積），共 <span id="repCount">0</span> 筆。</div>
+      <div class="sub">每分鐘一筆摘要存於此裝置 localStorage（示範／即時皆累積），共 <span id="repCount">0</span> 筆。</div>
       <button class="clearbtn" id="clearRecords" type="button">清除睡眠紀錄</button>
     </section>
 
@@ -201,8 +201,8 @@
       </div>
     </section>
 
-    <section class="card wide sim show" id="simPanel">
-      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M5 8h9M18 8h1M5 16h3M12 16h7"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>模擬控制（連動邏輯與韌體相同）</h2>
+    <section class="card wide sim" id="simPanel">
+      <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4da3ff" stroke-width="2" stroke-linecap="round"><path d="M5 8h9M18 8h1M5 16h3M12 16h7"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></svg>示範數據控制（模擬，連動邏輯與韌體相同，非真實量測）</h2>
       <div class="row">
         <button type="button" data-motion="2">模擬活動</button>
         <button type="button" data-motion="1">模擬靜止</button>
@@ -222,7 +222,7 @@
         <input type="password" id="wifiPass" placeholder="Wi-Fi 密碼" autocomplete="off">
         <button type="button" id="wifiApplyBtn">套用切換</button>
       </div>
-      <div class="sub" id="wifiResult">即時模式下，指令經 MQTT 送到裝置；切換失敗裝置會自動退回原 Wi-Fi，不會失聯。模擬模式僅示範介面。</div>
+      <div class="sub" id="wifiResult">即時模式下，指令經 MQTT 送到裝置；切換失敗裝置會自動退回原 Wi-Fi，不會失聯。示範數據模式僅示範介面。</div>
       <div class="sub">裝置連不上任何 Wi-Fi 時會自己開熱點 <code>SleepCare-Setup</code>（密碼 12345678），手機連上後開 192.168.4.1 配網；長按裝置 BOOT 鍵 3 秒可清除配網紀錄。</div>
       <div class="sub">注意：密碼經公開 MQTT broker 傳輸，展示／家用可接受；客戶正式部署建議改私有 broker。</div>
     </section>
@@ -242,7 +242,7 @@
   </div>
 
   <footer>
-    模擬模式離線可用（含心率、睡眠階段推估、情境模式、今日報告）。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（三層配網：記憶上次 Wi-Fi → 預設清單 → 熱點 SleepCare-Setup 配網，換 Wi-Fi 不用重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>sleepcare/&lt;配對碼&gt;</code>；情境模式與 Wi-Fi 設定經 <code>sleepcare/&lt;配對碼&gt;/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
+    預設為即時模式：未輸入配對碼或裝置未連線時只顯示等待狀態，不顯示假數據。點「示範數據（模擬）」才會啟動離線示範（含心率、睡眠階段推估、情境模式、今日報告），示範數值非真實量測。即時模式需燒錄 <code>firmware-mqtt/</code> 的 MQTT 版韌體（三層配網：記憶上次 Wi-Fi → 預設清單 → 熱點 SleepCare-Setup 配網，換 Wi-Fi 不用重燒），裝置每 2 秒把 JSON（含 heartRate、mode、ledBrightness、leaveBed）發布到 <code>sleepcare/&lt;配對碼&gt;</code>；情境模式與 Wi-Fi 設定經 <code>sleepcare/&lt;配對碼&gt;/cmd</code> 下行控制。睡眠階段為啟發式推估，非醫療診斷。
   </footer>
 </div>
 
@@ -302,7 +302,7 @@
 
   var $ = function(id){ return document.getElementById(id); };
   var history = []; // {breathEma, temp}
-  var mode = "sim";
+  var mode = "live"; // 預設即時模式；示範數據須使用者明確點選才啟動
   var client = null;
 
   // 模擬狀態
@@ -488,11 +488,26 @@
     $("simPanel").className = "card wide sim" + (next === "sim" ? " show" : "");
     if (next === "sim"){
       if (client){ try { client.end(true); } catch(e){} client = null; }
-      setConn("", "模擬數據");
+      setConn("", "示範數據（模擬，非真實量測）");
       simTick();
     } else {
+      resetDisplay();
       startLive();
     }
+  }
+  // 切入即時模式時清掉示範殘值，等待真實數據期間只顯示 --
+  function resetDisplay(){
+    history = []; minuteBuf = []; lastLeaveBed = false;
+    $("motionText").textContent = "--";
+    var badge = $("motionBadge");
+    badge.textContent = "等待數據"; badge.className = "badge none";
+    $("leaveBanner").className = "banner";
+    ["breathText","breathEmaText","heartText","stageText","tempText","humText",
+     "playText","volText","volTargetText","ledText","ledBrightText","autoText",
+     "updatedText"].forEach(function(id){ $(id).textContent = "--"; });
+    $("volFill").style.width = "0%";
+    $("ledLamp").className = "ledlamp"; $("ledLamp").style.opacity = 1;
+    drawChart();
   }
   function setConn(cls, text){
     $("connDot").className = "dot" + (cls ? " " + cls : "");
@@ -500,9 +515,9 @@
   }
 
   function startLive(){
-    if (!pair){ setConn("off", "請先輸入裝置配對碼（序列埠監控視窗顯示）再切即時模式"); return; }
+    if (!pair){ setConn("off", "等待配對碼：請輸入裝置配對碼（序列埠監控視窗顯示）並按儲存"); return; }
     if (typeof mqtt === "undefined"){
-      setConn("off", "MQTT 函式庫載入失敗（離線？）模擬模式仍可用");
+      setConn("off", "MQTT 函式庫載入失敗（離線？）；可改點「示範數據（模擬）」看介面");
       return;
     }
     setConn("", "連線 broker.emqx.io 中…");
@@ -620,7 +635,7 @@
   $("wifiScanBtn").addEventListener("click", function(){
     if (mode !== "live" || !client || !client.connected){
       fillWifiList(["HomeWiFi-2.4G", "手機熱點範例", "Neighbor_5G"]);
-      wifiMsg("模擬模式示範清單；切到即時模式並等裝置上線後，掃描的是裝置周遭的真實網路。");
+      wifiMsg("示範數據模式的範例清單；切到即時模式並等裝置上線後，掃描的是裝置周遭的真實網路。");
       return;
     }
     $("wifiScanBtn").disabled = true;
@@ -637,7 +652,7 @@
     var pass = $("wifiPass").value;
     if (!ssid){ wifiMsg("先掃描並選擇一個 Wi-Fi。"); return; }
     if (mode !== "live" || !client || !client.connected){
-      wifiMsg("模擬模式僅示範介面，未送出；切到即時模式後才會真的切換裝置 Wi-Fi。");
+      wifiMsg("示範數據模式僅示範介面，未送出；切到即時模式後才會真的切換裝置 Wi-Fi。");
       return;
     }
     $("wifiApplyBtn").disabled = true;
@@ -663,7 +678,7 @@
   });
   renderReport();
 
-  simTick();
+  setMode("live"); // 預設即時：等待配對碼／連線，不顯示假數據
 
   // 供測試抽取純邏輯
   if (typeof window !== "undefined"){
