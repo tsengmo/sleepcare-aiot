@@ -10,11 +10,10 @@ R60ABD1 毫米波雷達 + DFPlayer Mini + DHT11 + LED 感測整合測試，附�
 - 即時模式：透過 MQTT（`wss://broker.emqx.io:8084/mqtt`，topic `stage2/sleepcare/room01`）顯示裝置即時數據；情境模式按鈕經 `stage2/sleepcare/room01/cmd` 下行控制裝置。
 - v1.1.0 往目標圖推進：心率顯示、睡眠階段推估（清醒／淺睡／深睡／離床，啟發式推估、非醫療診斷）、智慧情境模式四級（睡前柔光／入睡漸暗／夜間低亮／起床漸亮，LED PWM 亮度分級）、夜間離床提醒、今日睡眠報告（localStorage 每分鐘摘要：睡眠時長、平均呼吸／心率、離床次數、平均溫濕度，可清除）。
 
-## 下載（v1.2.0）
+## 下載（最新版）
 
-- Android APK：[sleepcare-aiot-1.2.0-android.apk](https://github.com/tsengmo/sleepcare-aiot/releases/download/v1.2.0/sleepcare-aiot-1.2.0-android.apk)
-- Windows EXE：[sleepcare-aiot-1.2.0-win-x64.exe](https://github.com/tsengmo/sleepcare-aiot/releases/download/v1.2.0/sleepcare-aiot-1.2.0-win-x64.exe)
-- Release 頁：https://github.com/tsengmo/sleepcare-aiot/releases/tag/v1.2.0
+- Android APK 與 Windows EXE：到 [最新 Release](https://github.com/tsengmo/sleepcare-aiot/releases/latest) 下載
+- Release 頁：https://github.com/tsengmo/sleepcare-aiot/releases/latest
 
 APK／EXE 內含儀表板本體，模擬模式離線可玩；即時 MQTT 模式需要網路。
 
